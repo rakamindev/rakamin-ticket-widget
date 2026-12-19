@@ -1,0 +1,138 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { createTicketWidget } from "./embed";
+
+// AC-WIDGET-NPM-4 — tracked in rakamindev/rakamin-ticket at
+// docs/ac-tc/widget-npm-embed.md. A tiny fake DOM tests the bundle without a
+// browser; layout/pixel fidelity stays a manual staging check.
+
+type Listener = (event: { target: FakeEl; key?: string }) => void | Promise<void>;
+
+class FakeEl {
+  tagName: string;
+  children: FakeEl[] = [];
+  parent: FakeEl | null = null;
+  listeners = new Map<string, Listener[]>();
+  attrs = new Map<string, string>();
+  style = { cssText: "" };
+  textContent = "";
+  hidden = false;
+  type = "";
+  placeholder = "";
+  value = "";
+
+  constructor(tag: string) { this.tagName = tag; }
+  get id() { return this.getAttribute("id") ?? ""; }
+  set id(value: string) { this.setAttribute("id", value); }
+  setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+  getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+  appendChild(child: FakeEl) { child.parent = this; this.children.push(child); }
+  append(...children: FakeEl[]) { for (const child of children) this.appendChild(child); }
+  replaceChildren(...children: FakeEl[]) { this.children = []; this.append(...children); }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
+  }
+  addEventListener(name: string, listener: Listener) {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+  }
+  focus() {}
+  all(): FakeEl[] { return [this, ...this.children.flatMap((c) => c.all())]; }
+}
+
+class FakeDoc {
+  body = new FakeEl("body");
+  listeners = new Map<string, Listener[]>();
+  createElement(tag: string) { return new FakeEl(tag); }
+  addEventListener(name: string, listener: Listener) {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+  }
+  removeEventListener(name: string, listener: Listener) {
+    this.listeners.set(name, (this.listeners.get(name) ?? []).filter((l) => l !== listener));
+  }
+}
+
+function childOf(el: FakeEl, index: number): FakeEl {
+  const child = el.children[index];
+  if (!child) throw new Error(`missing child ${index} of ${el.tagName}`);
+  return child;
+}
+
+function byText(el: FakeEl, text: string): FakeEl {
+  const found = el.all().find((n) => n.tagName === "button" && n.textContent === text);
+  if (!found) throw new Error(`no button "${text}"`);
+  return found;
+}
+
+async function fire(el: FakeEl, name: string, event: { key?: string } = {}) {
+  for (const listener of el.listeners.get(name) ?? []) await listener({ target: el, ...event });
+}
+
+type Call = { url: string; method: string; authorization: string | null; body: string | undefined };
+
+describe("npm-installed widget bundle", () => {
+  it("[AC-WIDGET-NPM-4] renders in the host page with no iframe and no Rakamin URL", async () => {
+    const doc = new FakeDoc();
+    vi.stubGlobal("document", doc);
+    const calls: Call[] = [];
+    const doFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        authorization: headers.get("authorization"),
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      if (url.endsWith("/auth/verify")) {
+        return new Response(JSON.stringify({ data: { ok: true, session: "signed.session" } }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/tickets") && init?.method === "POST") {
+        return new Response(JSON.stringify({ data: { id: "t1" } }), {
+          status: 201, headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const items = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => { items.set(k, v); },
+      removeItem: (k: string) => { items.delete(k); },
+    };
+
+    const widget = createTicketWidget({ apiBase: "https://api.example/support/", productId: "p1", fetch: doFetch, storage });
+    const root = childOf(doc.body, 0);
+    expect(root.getAttribute("id")).toBe("rkm-ticket-widget");
+    expect(root.all().some((n) => n.tagName === "iframe")).toBe(false);
+    expect(calls).toHaveLength(0);
+
+    const launcher = childOf(root, 0);
+    const panel = childOf(root, 1);
+    await fire(launcher, "click");
+    expect(panel.hidden).toBe(false);
+    expect(byText(panel, "Kirim token")).toBeDefined();
+
+    const inputs = panel.all().filter((n) => n.tagName === "input");
+    const tokenField = inputs[1];
+    if (!tokenField) throw new Error("token input missing");
+    tokenField.value = "magic-token";
+    await fire(byText(panel, "Masuk"), "click");
+    expect(items.get("rkm-ticket-session")).toBe("signed.session");
+    const verify = calls.find((c) => c.url.endsWith("/auth/verify"));
+    expect(verify?.body).toContain("embed");
+    expect(verify?.url.startsWith("https://api.example/support/")).toBe(true);
+
+    const summaryField = panel.all().find((n) => n.tagName === "input");
+    if (!summaryField) throw new Error("summary input missing");
+    summaryField.value = "Tidak bisa login";
+    await fire(byText(panel, "Kirim tiket"), "click");
+    const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/tickets"));
+    expect(submit?.body).toContain("p1");
+    expect(submit?.authorization).toBe("Bearer signed.session");
+
+    widget.destroy();
+    expect(doc.body.children).toHaveLength(0);
+  });
+});

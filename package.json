@@ -1,0 +1,24 @@
+{
+  "name": "@rakamin-ticket/widget",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./embed": {
+      "types": "./dist/embed.d.ts",
+      "default": "./dist/embed.js"
+    }
+  },
+  "files": ["dist"],
+  "publishConfig": { "access": "public" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2",
+    "vitest": "^5.1.0"
+  },
+  "description": "Rakamin Ticket widget installed in each client product: import { createTicketWidget } from '@rakamin-ticket/widget/embed'. No Rakamin URL, no iframe."
+}
