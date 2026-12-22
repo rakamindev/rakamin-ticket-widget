@@ -8,8 +8,12 @@
       "default": "./dist/embed.js"
     }
   },
-  "files": ["dist"],
-  "publishConfig": { "access": "public" },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -20,5 +24,9 @@
     "typescript": "^5.9.2",
     "vitest": "^5.1.0"
   },
-  "description": "Rakamin Ticket widget installed in each client product: import { createTicketWidget } from '@rakamin-eng/widget/embed'. No Rakamin URL, no iframe."
+  "description": "Rakamin Ticket widget installed in each client product: import { createTicketWidget } from '@rakamin-eng/widget/embed'. No Rakamin URL, no iframe.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rakamindev/rakamin-ticket-widget.git"
+  }
 }
