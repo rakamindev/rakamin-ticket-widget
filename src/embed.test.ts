@@ -93,7 +93,7 @@ describe("npm-installed widget bundle", () => {
           status: 201, headers: { "content-type": "application/json" },
         });
       }
-      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ data: [{ id: "t1", summary: "Tiket lama", state: "new" }] }), { status: 200, headers: { "content-type": "application/json" } });
     };
     const items = new Map<string, string>();
     const storage = {
@@ -120,6 +120,8 @@ describe("npm-installed widget bundle", () => {
     tokenField.value = "magic-token";
     await fire(byText(panel, "Masuk"), "click");
     expect(items.get("rkm-ticket-session")).toBe("signed.session");
+    const listed = panel.all().find((n) => n.tagName === "li");
+    expect(listed?.textContent).toBe("Tiket lama (new)");
     const verify = calls.find((c) => c.url.endsWith("/auth/verify"));
     expect(verify?.body).toContain("embed");
     expect(verify?.url.startsWith("https://api.example/support/")).toBe(true);

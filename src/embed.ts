@@ -15,7 +15,7 @@ export type EmbedOptions = {
 
 type Envelope<T> = { data?: T; error?: string };
 type SessionData = { ok: boolean; session: string };
-type TicketRow = { id: string; summary: string; status: string };
+type TicketRow = { id: string; summary: string; state: string };
 
 const KEY = "rkm-ticket-session";
 
@@ -158,7 +158,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
     try {
       const res = await api<TicketRow[]>("/tickets");
       for (const ticket of res.data ?? []) {
-        list.appendChild(el("li", `${ticket.summary} (${ticket.status})`));
+        list.appendChild(el("li", `${ticket.summary} (${ticket.state})`));
       }
     } catch {
       loginView();
