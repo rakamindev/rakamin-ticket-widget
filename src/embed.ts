@@ -1,5 +1,5 @@
 // Widget installed in each client product (npm): `import { createTicketWidget }
-// from "@rakamin-ticket/widget/embed"`. No Rakamin URL is resolved here — the
+// from "@rakamin-eng/widget/embed"`. No Rakamin URL is resolved here — the
 // host passes `apiBase` and the UI renders in the host page, with no iframe.
 // Auth: magic-link token -> signed session token sent as Authorization: Bearer.
 

@@ -1,5 +1,5 @@
 {
-  "name": "@rakamin-ticket/widget",
+  "name": "@rakamin-eng/widget",
   "version": "0.1.0",
   "type": "module",
   "exports": {
@@ -20,5 +20,5 @@
     "typescript": "^5.9.2",
     "vitest": "^5.1.0"
   },
-  "description": "Rakamin Ticket widget installed in each client product: import { createTicketWidget } from '@rakamin-ticket/widget/embed'. No Rakamin URL, no iframe."
+  "description": "Rakamin Ticket widget installed in each client product: import { createTicketWidget } from '@rakamin-eng/widget/embed'. No Rakamin URL, no iframe."
 }
