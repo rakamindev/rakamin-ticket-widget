@@ -16,6 +16,7 @@ export type EmbedOptions = {
 type Envelope<T> = { data?: T; error?: string };
 type SessionData = { ok: boolean; session: string };
 type TicketRow = { id: string; summary: string; state: string };
+type HelpArticle = { id: string; title: string; body: string; category?: string | null };
 
 const KEY = "rkm-ticket-session";
 const EMAIL_KEY = "rkm-ticket-email";
@@ -50,6 +51,18 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
     const json = (await res.json().catch(() => ({}))) as Envelope<T>;
     if (!res.ok) throw new Error(json.error ?? `http_${res.status}`);
     return json;
+  }
+
+  async function upload(ticketId: string, file: File): Promise<void> {
+    const session = store.getItem(KEY);
+    const form = new FormData();
+    form.append("file", file);
+    const res = await doFetch(`${base}/tickets/${ticketId}/attachments`, {
+      method: "POST",
+      headers: session ? { authorization: `Bearer ${session}` } : {},
+      body: form,
+    });
+    if (!res.ok) throw new Error(`upload_${res.status}`);
   }
 
   const root = document.createElement("div");
@@ -97,7 +110,19 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
     node.style.cssText = "display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px;border:1px solid #ccc;border-radius:6px;";
     return node;
   };
+  const button = (text: string) => {
+    const node = el("button", text);
+    node.style.cssText = "margin:4px 6px 4px 0;padding:8px 12px;border:1px solid #0b6bcb;border-radius:8px;background:#0b6bcb;color:#fff;cursor:pointer;";
+    return node;
+  };
+  const quietButton = (text: string) => {
+    const node = el("button", text);
+    node.style.cssText = "margin:4px 6px 4px 0;padding:8px 12px;border:1px solid #ccc;border-radius:8px;background:#fff;color:#111;cursor:pointer;";
+    return node;
+  };
   const note = el("p");
+  note.setAttribute("aria-live", "polite");
+  note.style.cssText = "margin:8px 0 0;color:#555;";
 
   function show(...nodes: Node[]) {
     panel.replaceChildren(...nodes, note);
@@ -105,14 +130,22 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
   function say(message: string) {
     note.textContent = message;
   }
+  function heading(text: string) {
+    return el("h3", text);
+  }
+  function backToHome(): HTMLElement {
+    const back = quietButton("Kembali");
+    back.addEventListener("click", () => homeView());
+    return back;
+  }
 
-  function loginView() {
+  function loginView(): void {
     const email = input("Email");
     const remembered = store.getItem(EMAIL_KEY);
     if (remembered) email.value = remembered;
     const token = input("Token dari email");
-    const send = el("button", "Kirim token");
-    const go = el("button", "Masuk");
+    const send = button("Kirim token");
+    const go = button("Masuk");
     send.addEventListener("click", async () => {
       try {
         const res = await api<{ devToken?: string }>("/auth/request-link", {
@@ -132,11 +165,11 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
         });
         if (!res.data?.session) throw new Error("embed_disabled");
         store.setItem(KEY, res.data.session);
-        await mainView();
+        await homeView();
       } catch (error) { say(messageOf(error)); }
     });
     show(
-      el("h3", "Masuk"),
+      heading("Masuk"),
       el("p", "Pakai email kerja kamu. Kami kirim token ke email itu, lalu tempel di sini."),
       email,
       send,
@@ -145,14 +178,34 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
     );
   }
 
-  async function mainView() {
+  function homeView(): void {
+    const report = button("Lapor masalah");
+    report.addEventListener("click", () => reportView());
+    const list = quietButton("Tiket saya");
+    list.addEventListener("click", () => ticketsView());
+    const help = quietButton("Bantuan");
+    help.addEventListener("click", () => helpView());
+    const name = store.getItem(EMAIL_KEY);
+    show(
+      heading("Halo"),
+      el("p", name ? `Masuk sebagai ${name}. Ada yang bisa dibantu?` : "Ada yang bisa dibantu?"),
+      report,
+      list,
+      help,
+    );
+  }
+
+  function reportView(): void {
     const summary = input("Ringkasan masalah");
     const outcome = input("Hasil yang diharapkan", true);
-    const submit = el("button", "Kirim tiket");
-    const list = el("ul");
+    const file = el("input") as HTMLInputElement;
+    file.type = "file";
+    file.accept = "image/*,.pdf,.txt,.csv";
+    file.style.cssText = "display:block;margin:6px 0;";
+    const submit = button("Kirim tiket");
     submit.addEventListener("click", async () => {
       try {
-        await api<unknown>("/tickets", {
+        const created = await api<TicketRow>("/tickets", {
           method: "POST",
           body: {
             productId: opts.productId,
@@ -161,23 +214,68 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
             desiredOutcome: outcome.value,
           },
         });
+        const chosen = file.files?.[0];
+        if (chosen && created.data?.id) {
+          try {
+            await upload(created.data.id, chosen);
+            say(`Tiket terkirim (#${created.data.id.slice(0, 8)}) dengan lampiran.`);
+          } catch {
+            say(`Tiket terkirim (#${created.data.id.slice(0, 8)}), tapi lampiran gagal diunggah.`);
+          }
+        } else {
+          say("Tiket terkirim.");
+        }
         summary.value = "";
         outcome.value = "";
-        say("Tiket terkirim.");
-        await mainView();
+        file.value = "";
       } catch (error) { say(messageOf(error)); }
     });
+    show(heading("Lapor masalah"), summary, outcome, el("label", "Lampiran (opsional)"), file, submit, backToHome());
+  }
+
+  async function ticketsView(): Promise<void> {
+    const list = el("ul");
+    const back = backToHome();
     try {
       const res = await api<TicketRow[]>("/tickets");
       if ((res.data ?? []).length === 0) list.appendChild(el("li", "Belum ada tiket."));
       for (const ticket of res.data ?? []) {
         list.appendChild(el("li", `${ticket.summary} (${ticket.state})`));
       }
+      show(heading("Tiket saya"), list, back);
     } catch {
       loginView();
-      return;
     }
-    show(el("h3", "Lapor masalah"), summary, outcome, submit, el("h4", "Tiket saya"), list);
+  }
+
+  async function helpView(): Promise<void> {
+    const search = input("Cari bantuan");
+    const list = el("ul");
+    const back = backToHome();
+    const load = async () => {
+      list.replaceChildren();
+      try {
+        const query = search.value.trim() ? `?search=${encodeURIComponent(search.value.trim())}` : "";
+        const res = await api<{ articles: HelpArticle[] }>(`/help/articles${query}`);
+        const articles = res.data?.articles ?? [];
+        if (articles.length === 0) list.appendChild(el("li", "Belum ada artikel bantuan."));
+        for (const article of articles) {
+          const item = el("li");
+          const title = quietButton(article.title);
+          const body = el("p", article.body);
+          body.hidden = true;
+          title.addEventListener("click", () => { body.hidden = !body.hidden; });
+          item.append(title, body);
+          list.appendChild(item);
+        }
+      } catch (error) {
+        list.appendChild(el("li", messageOf(error)));
+      }
+    };
+    const find = button("Cari");
+    find.addEventListener("click", () => void load());
+    show(heading("Bantuan"), search, find, list, back);
+    await load();
   }
 
   function shut() {
@@ -199,7 +297,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
     }
     document.addEventListener("keydown", onKey);
     close.focus();
-    await (store.getItem(KEY) ? mainView() : loginView());
+    await (store.getItem(KEY) ? homeView() : loginView());
   });
   close.addEventListener("click", shut);
   panel.addEventListener("click", (event) => {

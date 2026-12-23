@@ -37,12 +37,11 @@ widget.destroy();
 | `fetch` | no | Fetch implementation (default `window.fetch`). |
 | `mount` | no | Mount element (default `document.body`). |
 
-## Scope in the pilot
+## Features
 
-This package is the lightweight embed (launcher, login, my-tickets list, report form).
-The fuller widget experience (home, help/FAQ, inbox, attachments) is served by the
-Worker's inline widget (`widget.js`); client products that need those features use
-that surface until the npm package reaches parity.
+Home menu, magic-link login, report form with an optional attachment, my-tickets list
+and the help/FAQ browser (search + expandable articles). The widget inbox is not part of
+this package: authenticated users read and reply from "Tiket saya" / the Worker portal.
 
 ## Auth
 

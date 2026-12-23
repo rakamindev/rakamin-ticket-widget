@@ -67,7 +67,7 @@ async function fire(el: FakeEl, name: string, event: { key?: string } = {}) {
   for (const listener of el.listeners.get(name) ?? []) await listener({ target: el, ...event });
 }
 
-type Call = { url: string; method: string; authorization: string | null; body: string | undefined };
+type Call = { url: string; method: string; authorization: string | null; body: string | FormData | undefined };
 
 describe("npm-installed widget bundle", () => {
   it("[AC-WIDGET-NPM-4] renders in the host page with no iframe and no Rakamin URL", async () => {
@@ -81,7 +81,7 @@ describe("npm-installed widget bundle", () => {
         url,
         method: init?.method ?? "GET",
         authorization: headers.get("authorization"),
-        body: typeof init?.body === "string" ? init.body : undefined,
+        body: typeof init?.body === "string" ? init.body : init?.body instanceof FormData ? init.body : undefined,
       });
       if (url.endsWith("/auth/verify")) {
         return new Response(JSON.stringify({ data: { ok: true, session: "signed.session" } }), {
@@ -91,6 +91,11 @@ describe("npm-installed widget bundle", () => {
       if (url.endsWith("/tickets") && init?.method === "POST") {
         return new Response(JSON.stringify({ data: { id: "t1" } }), {
           status: 201, headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/help/articles")) {
+        return new Response(JSON.stringify({ data: { articles: [{ id: "h1", title: "Reset password", body: "Buka menu lupa password." }] } }), {
+          status: 200, headers: { "content-type": "application/json" },
         });
       }
       return new Response(JSON.stringify({ data: [{ id: "t1", summary: "Tiket lama", state: "new" }] }), { status: 200, headers: { "content-type": "application/json" } });
@@ -121,19 +126,32 @@ describe("npm-installed widget bundle", () => {
     tokenField.value = "magic-token";
     await fire(byText(panel, "Masuk"), "click");
     expect(items.get("rkm-ticket-session")).toBe("signed.session");
-    const listed = panel.all().find((n) => n.tagName === "li");
-    expect(listed?.textContent).toBe("Tiket lama (new)");
     const verify = calls.find((c) => c.url.endsWith("/auth/verify"));
     expect(verify?.body).toContain("embed");
     expect(verify?.url.startsWith("https://api.example/support/")).toBe(true);
 
+    // Home menu: my tickets, help, then the report form.
+    await fire(byText(panel, "Tiket saya"), "click");
+    expect(panel.all().find((n) => n.tagName === "li")?.textContent).toBe("Tiket lama (new)");
+    await fire(byText(panel, "Kembali"), "click");
+    await fire(byText(panel, "Bantuan"), "click");
+    expect(byText(panel, "Reset password")).toBeDefined();
+    await fire(byText(panel, "Kembali"), "click");
+    await fire(byText(panel, "Lapor masalah"), "click");
+
     const summaryField = panel.all().find((n) => n.tagName === "input");
     if (!summaryField) throw new Error("summary input missing");
     summaryField.value = "Tidak bisa login";
+    const fileField = panel.all().find((n) => n.tagName === "input" && n.type === "file");
+    if (!fileField) throw new Error("file input missing");
+    fileField.files = [new File(["proof"], "proof.png", { type: "image/png" })] as unknown as FileList;
     await fire(byText(panel, "Kirim tiket"), "click");
     const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/tickets"));
-    expect(submit?.body).toContain("p1");
+    expect(String(submit?.body)).toContain("p1");
     expect(submit?.authorization).toBe("Bearer signed.session");
+    const uploaded = calls.find((c) => c.url.endsWith("/tickets/t1/attachments"));
+    expect(uploaded?.method).toBe("POST");
+    expect(uploaded?.body instanceof FormData).toBe(true);
 
     widget.destroy();
     expect(doc.body.children).toHaveLength(0);
