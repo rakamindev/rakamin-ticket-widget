@@ -37,6 +37,13 @@ widget.destroy();
 | `fetch` | no | Fetch implementation (default `window.fetch`). |
 | `mount` | no | Mount element (default `document.body`). |
 
+## Scope in the pilot
+
+This package is the lightweight embed (launcher, login, my-tickets list, report form).
+The fuller widget experience (home, help/FAQ, inbox, attachments) is served by the
+Worker's inline widget (`widget.js`); client products that need those features use
+that surface until the npm package reaches parity.
+
 ## Auth
 
 Magic-link token -> signed session token returned by `/auth/verify` with

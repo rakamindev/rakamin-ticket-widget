@@ -115,6 +115,7 @@ describe("npm-installed widget bundle", () => {
     expect(byText(panel, "Kirim token")).toBeDefined();
 
     const inputs = panel.all().filter((n) => n.tagName === "input");
+    expect(panel.all().some((n) => n.textContent.includes("Pakai email kerja kamu"))).toBe(true);
     const tokenField = inputs[1];
     if (!tokenField) throw new Error("token input missing");
     tokenField.value = "magic-token";

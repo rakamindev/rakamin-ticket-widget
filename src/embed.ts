@@ -18,9 +18,11 @@ type SessionData = { ok: boolean; session: string };
 type TicketRow = { id: string; summary: string; state: string };
 
 const KEY = "rkm-ticket-session";
+const EMAIL_KEY = "rkm-ticket-email";
 
 function messageOf(error: unknown): string {
   if (!(error instanceof Error)) return "Terjadi kesalahan. Coba lagi.";
+  if (/invalid_or_expired_token/i.test(error.message)) return "Token tidak valid atau sudah lewat 15 menit.";
   if (/embed|flag|disabled/i.test(error.message)) return "Widget belum diaktifkan untuk produk ini.";
   return error.message;
 }
@@ -106,6 +108,8 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
 
   function loginView() {
     const email = input("Email");
+    const remembered = store.getItem(EMAIL_KEY);
+    if (remembered) email.value = remembered;
     const token = input("Token dari email");
     const send = el("button", "Kirim token");
     const go = el("button", "Masuk");
@@ -115,8 +119,9 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
           method: "POST",
           body: { email: email.value },
         });
+        store.setItem(EMAIL_KEY, email.value.trim());
         if (res.data?.devToken) token.value = res.data.devToken;
-        say("Token dikirim ke email.");
+        say("Token dikirim ke email (berlaku 15 menit).");
       } catch (error) { say(messageOf(error)); }
     });
     go.addEventListener("click", async () => {
@@ -130,7 +135,14 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
         await mainView();
       } catch (error) { say(messageOf(error)); }
     });
-    show(el("h3", "Masuk"), email, send, token, go);
+    show(
+      el("h3", "Masuk"),
+      el("p", "Pakai email kerja kamu. Kami kirim token ke email itu, lalu tempel di sini."),
+      email,
+      send,
+      token,
+      go,
+    );
   }
 
   async function mainView() {
@@ -157,6 +169,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
     });
     try {
       const res = await api<TicketRow[]>("/tickets");
+      if ((res.data ?? []).length === 0) list.appendChild(el("li", "Belum ada tiket."));
       for (const ticket of res.data ?? []) {
         list.appendChild(el("li", `${ticket.summary} (${ticket.state})`));
       }
