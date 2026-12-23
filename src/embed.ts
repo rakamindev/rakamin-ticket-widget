@@ -125,6 +125,9 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
   note.style.cssText = "margin:8px 0 0;color:#555;";
 
   function show(...nodes: Node[]) {
+    // A message from the previous view (e.g. "Token dikirim") must not leak
+    // into the next one.
+    note.textContent = "";
     panel.replaceChildren(...nodes, note);
   }
   function say(message: string) {
