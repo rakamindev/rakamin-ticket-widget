@@ -20,6 +20,7 @@ class FakeEl {
   type = "";
   placeholder = "";
   value = "";
+  files: FileList | null = null;
 
   constructor(tag: string) { this.tagName = tag; }
   get id() { return this.getAttribute("id") ?? ""; }
