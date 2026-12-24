@@ -3,6 +3,8 @@
 // host passes `apiBase` and the UI renders in the host page, with no iframe.
 // Auth: magic-link token -> signed session token sent as Authorization: Bearer.
 
+import { colors, radius, shadows, typography } from "./tokens";
+
 export type EmbedOptions = {
   apiBase: string;
   productId: string;
@@ -75,8 +77,10 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
   btn.setAttribute("aria-haspopup", "dialog");
   btn.setAttribute("aria-expanded", "false");
   btn.style.cssText =
-    `position:fixed;bottom:20px;${side}z-index:2147483000;padding:12px 18px;border:0;border-radius:999px;` +
-    "background:#0b6bcb;color:#fff;font:700 14px/1.2 system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.2);cursor:pointer;";
+    `position:fixed;bottom:20px;${side}z-index:2147483000;padding:12px 18px;border:0;border-radius:${radius.md}px;` +
+    `background:${colors.accent};color:${colors.buttonInk};` +
+    `font:${typography.weight.bold} ${typography.size.md}px/${typography.lineHeight.tight} ${typography.fontFamily};` +
+    `box-shadow:${shadows.sm};cursor:pointer;`;
 
   const panel = document.createElement("div");
   panel.hidden = true;
@@ -84,16 +88,18 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
   panel.setAttribute("aria-label", "Rakamin Ticket");
   panel.style.cssText =
     `position:fixed;bottom:76px;${side}z-index:2147483001;width:min(380px,calc(100% - 40px));` +
-    "max-height:70vh;overflow:auto;background:#fff;color:#111;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);" +
-    "padding:16px;font:14px/1.45 system-ui,sans-serif;";
+    `max-height:70vh;overflow:auto;background:${colors.card};color:${colors.ink};` +
+    `border:1px solid ${colors.hairline};border-radius:${radius.lg}px;box-shadow:${shadows.sm};` +
+    `padding:16px;font:${typography.size.md}px/${typography.lineHeight.normal} ${typography.fontFamily};`;
 
   const close = document.createElement("button");
   close.type = "button";
   close.textContent = "\u00d7";
   close.setAttribute("aria-label", "Tutup");
   close.style.cssText =
-    "position:absolute;top:8px;right:10px;width:34px;height:34px;border:0;border-radius:17px;" +
-    "background:#f1f5f9;font:400 20px/1 sans-serif;cursor:pointer;";
+    `position:absolute;top:8px;right:10px;width:34px;height:34px;border:0;border-radius:${radius.md}px;` +
+    `background:${colors.accentTint};color:${colors.ink};` +
+    `font:${typography.weight.regular} 20px/1 ${typography.fontFamily};cursor:pointer;`;
 
   panel.appendChild(close);
   root.append(btn, panel);
@@ -107,22 +113,36 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
   const input = (placeholder: string, multi = false) => {
     const node = el(multi ? "textarea" : "input") as HTMLInputElement;
     node.placeholder = placeholder;
-    node.style.cssText = "display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px;border:1px solid #ccc;border-radius:6px;";
+    node.style.cssText =
+      `display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px;` +
+      `border:1px solid ${colors.inputBorder};border-radius:${radius.md}px;` +
+      `background:${colors.card};color:${colors.ink};` +
+      `font:${typography.size.md}px/${typography.lineHeight.normal} ${typography.fontFamily};`;
     return node;
   };
   const button = (text: string) => {
     const node = el("button", text);
-    node.style.cssText = "margin:4px 6px 4px 0;padding:8px 12px;border:1px solid #0b6bcb;border-radius:8px;background:#0b6bcb;color:#fff;cursor:pointer;";
+    node.style.cssText =
+      `margin:4px 6px 4px 0;padding:8px 12px;border:1px solid ${colors.accent};` +
+      `border-radius:${radius.md}px;background:${colors.accent};color:${colors.buttonInk};` +
+      `font:${typography.weight.medium} ${typography.size.md}px/${typography.lineHeight.normal} ${typography.fontFamily};` +
+      "cursor:pointer;";
     return node;
   };
   const quietButton = (text: string) => {
     const node = el("button", text);
-    node.style.cssText = "margin:4px 6px 4px 0;padding:8px 12px;border:1px solid #ccc;border-radius:8px;background:#fff;color:#111;cursor:pointer;";
+    node.style.cssText =
+      `margin:4px 6px 4px 0;padding:8px 12px;border:1px solid ${colors.line};` +
+      `border-radius:${radius.md}px;background:${colors.card};color:${colors.ink};` +
+      `font:${typography.weight.medium} ${typography.size.md}px/${typography.lineHeight.normal} ${typography.fontFamily};` +
+      "cursor:pointer;";
     return node;
   };
   const note = el("p");
   note.setAttribute("aria-live", "polite");
-  note.style.cssText = "margin:8px 0 0;color:#555;";
+  note.style.cssText =
+    `margin:8px 0 0;color:${colors.muted};` +
+    `font:${typography.size.sm}px/${typography.lineHeight.normal} ${typography.fontFamily};`;
 
   function show(...nodes: Node[]) {
     // A message from the previous view (e.g. "Token dikirim") must not leak
@@ -204,7 +224,9 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void } {
     const file = el("input") as HTMLInputElement;
     file.type = "file";
     file.accept = "image/*,.pdf,.txt,.csv";
-    file.style.cssText = "display:block;margin:6px 0;";
+    file.style.cssText =
+      `display:block;margin:6px 0;color:${colors.inkSecondary};` +
+      `font:${typography.size.sm}px/${typography.lineHeight.normal} ${typography.fontFamily};`;
     const submit = button("Kirim tiket");
     submit.addEventListener("click", async () => {
       try {
