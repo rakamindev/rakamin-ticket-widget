@@ -22,7 +22,8 @@ const widget = createTicketWidget({
 });
 
 // later
-widget.destroy();
+widget.logout();  // clears the stored session and email
+widget.destroy(); // aborts requests, clears the session, removes the widget
 ```
 
 ### Options
@@ -33,7 +34,8 @@ widget.destroy();
 | `productId` | yes | Product id the ticket is reported against. |
 | `label` | no | Launcher label (default `"Lapor masalah"`). |
 | `position` | no | `"left"` or `"right"` (default `"right"`). |
-| `storage` | no | Storage implementation (default `window.localStorage`). |
+| `storage` | no | Storage implementation (default `window.sessionStorage`, in-memory when unavailable). |
+| `devMode` | no | Fill the token field from the `devToken` a staging API echoes. Off by default; never enable in production. |
 | `fetch` | no | Fetch implementation (default `window.fetch`). |
 | `mount` | no | Mount element (default `document.body`). |
 
@@ -47,7 +49,7 @@ this package: authenticated users read and reply from "Tiket saya" / the Worker 
 
 Magic-link token -> signed session token returned by `/auth/verify` with
 `embed: true`. The session is stored under `rkm-ticket-session` and sent as
-`Authorization: Bearer <session>` on every API call.
+`Authorization: Bearer <session>` on every API call. It lives in `sessionStorage` (cleared with the tab) and is removed by `logout()` and `destroy()`. Calls time out after 15 s. The Worker should only issue sessions to known origins (server side, see the core audit).
 
 The Worker must have `widget_embed_v3` enabled and the host page's exact origin in
 `WIDGET_ALLOWED_ORIGINS`; otherwise the browser blocks the cross-origin calls.
@@ -63,3 +65,7 @@ npm run build
 
 `dist/embed.js` and `dist/embed.d.ts` are built by `prepare` (also on git installs
 and before publish).
+
+## License
+
+No LICENSE file is published yet; add one before external distribution.
