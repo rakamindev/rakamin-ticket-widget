@@ -21,6 +21,7 @@
     "prepare": "npm run build"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "typescript": "^5.9.2",
     "vitest": "^5.1.0"
   },
@@ -28,5 +29,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/rakamindev/rakamin-ticket-widget.git"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }
