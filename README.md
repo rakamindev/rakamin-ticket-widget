@@ -36,6 +36,7 @@ widget.destroy(); // aborts requests, clears the session, removes the widget
 | `position` | no | `"left"` or `"right"` (default `"right"`). |
 | `storage` | no | Storage implementation (default `window.sessionStorage`, in-memory when unavailable). |
 | `devMode` | no | Fill the token field from the `devToken` a staging API echoes. Off by default; never enable in production. |
+| `theme` | no | `"classic"` (default, unchanged look) or `"enterprise"` (cool slate + teal `#0f766e`, Inter, radius 6/8/12, soft borders). The widget does not load fonts: for `"enterprise"` the host page should load Inter itself (e.g. its own `<link>` or self-hosted `@font-face`); without it the widget falls back to `system-ui`. |
 | `fetch` | no | Fetch implementation (default `window.fetch`). |
 | `mount` | no | Mount element (default `document.body`). |
 

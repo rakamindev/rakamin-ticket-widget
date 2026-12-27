@@ -291,3 +291,31 @@ describe("hardening", () => {
     expect(doc.body.children).toHaveLength(1);
   });
 });
+
+describe("theme option", () => {
+  async function mounted(theme?: "classic" | "enterprise") {
+    const doc = new FakeDoc();
+    vi.stubGlobal("document", doc);
+    const { storage } = mkStore();
+    const doFetch: typeof fetch = async () => json([]);
+    createTicketWidget({ apiBase: "https://api.test", productId: "p", storage, fetch: doFetch, ...(theme ? { theme } : {}) } as never);
+    const root = doc.body.children[0]!;
+    return root.all().map((n) => n.style.cssText).join("\n");
+  }
+
+  it("defaults to classic: warm accent, no Inter", async () => {
+    const css = await mounted();
+    expect(css).toContain("#0f4c48");
+    expect(css).toContain("Instrument Sans");
+    expect(css).not.toContain("#0f766e");
+    expect(await mounted("classic")).toBe(css);
+  });
+
+  it("enterprise: teal accent, Inter with system-ui fallback, no classic colours", async () => {
+    const css = await mounted("enterprise");
+    expect(css).toContain("#0f766e");
+    expect(css).toContain("Inter, system-ui");
+    expect(css).toContain("rgba(16, 24, 40, 0.08)");
+    for (const warm of ["#0f4c48", "#1f1b16", "#e5dfd4", "Instrument Sans", "fonts.googleapis"]) expect(css).not.toContain(warm);
+  });
+});
