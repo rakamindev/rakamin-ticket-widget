@@ -14,7 +14,8 @@ Rolls up the never-published 0.2.2 (#1) and the audit hardening (#2). Last publi
 
 ### Changed
 - Widget colors, radius, shadows and typography now come from the portal design tokens (`src/tokens.ts`) (#1).
-- Default session storage is `sessionStorage` (was `localStorage`); falls back to in-memory when storage is missing or throws. Pass `storage` to override (#2). Upgrading from 0.2.1: sessions stored in `localStorage` by 0.2.1 are not read, so users sign in again once; pass `storage: window.localStorage` to keep the old behaviour.
+- Default session storage is `sessionStorage` (was `localStorage`); falls back to in-memory when storage is missing or throws. Pass `storage` to override (#2). Upgrading from 0.2.1: sessions stored in `localStorage` by 0.2.1 are not read, so users sign in again once; pass `storage: window.localStorage` to keep the old behaviour. The old 0.2.1 `localStorage` keys `rkm-ticket-session` and `rkm-ticket-email` are not removed by 0.3.0 (`logout()`/`destroy()` clear only the active store); hosts can clear them with `localStorage.removeItem("rkm-ticket-session")` and `localStorage.removeItem("rkm-ticket-email")`.
+- `/auth/verify` returns the embed session only when the server flag `widgetNpmEnabled` is on; otherwise the widget throws `embed_disabled`.
 - Server error codes map to fixed user texts; raw server text is no longer shown (#2).
 - A second `createTicketWidget` call replaces the first mount instead of duplicating the DOM id (#2).
 
