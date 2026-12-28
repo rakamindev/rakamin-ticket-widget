@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to `@rakamin-eng/widget` are documented here.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org/).
+
+## [0.3.0] - Unreleased
+
+Rolls up the never-published 0.2.2 (#1) and the audit hardening (#2). Last published version: 0.2.1.
+
+### Added
+- `theme` option: `"classic"` (default, unchanged look) or `"enterprise"` (cool slate + teal, Inter, radius 6/8/12). The host page loads Inter itself (#2).
+- `devMode` option: fills the token field with the `devToken` echoed by the staging API. Never enable in production (#2).
+- `logout()` on the returned handle, next to `destroy()` (#2).
+- Packed-tarball smoke test (`npm run smoke`), also run in CI.
+
+### Changed
+- Widget colors, radius, shadows and typography now come from the portal design tokens (`src/tokens.ts`) (#1).
+- Default session storage is `sessionStorage` (was `localStorage`); falls back to in-memory when storage is missing or throws. Pass `storage` to override (#2).
+- Server error codes map to fixed user texts; raw server text is no longer shown (#2).
+- A second `createTicketWidget` call replaces the first mount instead of duplicating the DOM id (#2).
+
+### Fixed
+- ESM import: `dist/embed.js` now resolves `./tokens.js` under plain Node (#2).
+- Requests time out after 15 s and are aborted on `destroy()`; late responses after navigation are dropped (#2).
+- Accessibility: `aria-modal` on the panel, `aria-label` on inputs, `aria-haspopup`/`aria-expanded` on the launcher (#2).
+- Client-side email and attachment (type, 10 MB) validation before calling the API (#2).
+
+[0.3.0]: https://github.com/rakamindev/rakamin-ticket-widget/compare/v0.2.1...release/0.3.0

@@ -1,6 +1,6 @@
 {
   "name": "@rakamin-eng/widget",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "type": "module",
   "exports": {
     "./embed": {
@@ -9,7 +9,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "access": "public"
@@ -18,6 +19,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "smoke": "npm run build && node scripts/smoke-pack.mjs",
     "prepare": "npm run build"
   },
   "devDependencies": {
