@@ -18,10 +18,14 @@ Rolls up the never-published 0.2.2 (#1) and the audit hardening (#2). Last publi
 - `devToken` autofill now requires `devMode: true` (0.2.1 filled the token field whenever the API returned `devToken`).
 - Server error codes map to fixed user texts; raw server text is no longer shown (#2).
 - A second `createTicketWidget` call replaces the first mount instead of duplicating the DOM id (#2).
+- `destroy()` now also clears the stored session and email, not only the DOM (0.2.1 only removed the root and the key listener) (#2).
+- The login and report views are real `<form>`s, so Enter submits; a busy guard ignores a second submit while a request runs (#2).
+- A 401 from the API sends the user back to the login view (0.2.1 did this only for the tickets list, on any error) (#2).
+- The tickets view shows the error text with a "Coba lagi" retry button for non-401 errors; 0.2.1 sent any error to the login view (#2).
 
 ### Fixed
 - Requests time out after 15 s and are aborted on `destroy()`; late responses after navigation are dropped (#2).
-- Accessibility: `aria-modal` on the panel, `aria-label` on inputs, `aria-haspopup`/`aria-expanded` on the launcher (#2).
+- Accessibility: `aria-modal` on the panel, `aria-label` on inputs and on the file field, `aria-expanded` on help article titles (#2). The launcher's `aria-haspopup`/`aria-expanded` and the close button label already existed in 0.2.1.
 - Client-side email and attachment (type, 10 MB) validation before calling the API (#2).
 
 ### Internal
