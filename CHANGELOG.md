@@ -3,7 +3,7 @@
 All notable changes to `@rakamin-eng/widget` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org/).
 
-## [0.3.0] - Unreleased (release date is set when published)
+## [0.3.0] - 2026-12-29
 
 Rolls up the never-published 0.2.2 (#1) and the audit hardening (#2). Last published version: 0.2.1.
 
