@@ -70,4 +70,4 @@ and before publish).
 
 ## License
 
-No LICENSE file is published yet; add one before external distribution.
+Proprietary, all rights reserved (see `LICENSE`).

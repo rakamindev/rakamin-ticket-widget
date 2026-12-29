@@ -113,7 +113,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
     try {
       return await doFetch(url, { ...init, signal: ctl.signal });
-    } catch (error) {
+    } catch {
       throw new ApiError(ctl.signal.aborted ? "timeout" : "network_error");
     } finally {
       clearTimeout(timer);
