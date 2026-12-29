@@ -11,6 +11,7 @@ Rolls up the never-published 0.2.2 (#1) and the audit hardening (#2). Last publi
 - `theme` option: `"classic"` (default, unchanged look) or `"enterprise"` (cool slate + teal, Inter, radius 6/8/12). The host page loads Inter itself (#2).
 - `devMode` option: fills the token field with the `devToken` echoed by the staging API. Never enable in production (#2).
 - `logout()` on the returned handle, next to `destroy()` (#2).
+- `loginV2` option (default `false`): redesigned sign-in form with visible labels, a two-step token flow, field-level messages and visible focus; both themes. Also fixes the missing close × button (it was dropped on every view render, so Escape was the only way to close): with `loginV2` the × stays, has `aria-label="Tutup"`, a 34px hit area and a focus ring, and returns focus to the launcher. Off renders the unchanged form and panel. Adds a `danger` colour token (T-13).
 
 ### Changed
 - Widget colors, radius, shadows and typography now come from the portal design tokens (`src/tokens.ts`) (#1).

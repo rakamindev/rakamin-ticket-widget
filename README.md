@@ -37,6 +37,7 @@ widget.destroy(); // aborts requests, clears the session, removes the widget
 | `storage` | no | Storage implementation (default `window.sessionStorage`, in-memory when unavailable). |
 | `devMode` | no | Fill the token field from the `devToken` a staging API echoes. Off by default; never enable in production. |
 | `theme` | no | `"classic"` (default, unchanged look) or `"enterprise"` (cool slate + teal `#0f766e`, Inter, radius 6/8/12, soft borders). The widget does not load fonts: for `"enterprise"` the host page should load Inter itself (e.g. its own `<link>` or self-hosted `@font-face`); without it the widget falls back to `system-ui`. |
+| `loginV2` | no | Opt-in redesigned sign-in form: visible labels, one primary action per step (the token field appears after "Kirim token" or "Sudah punya token?"), field-level error and status text, visible focus ring, full-width 40px controls. Off by default; when off the form is exactly the 0.2.x/0.3.0 form. Also keeps the close × button (labelled "Tutup", 34px, focus ring) that the default panel drops after the first view. Works with both themes. |
 | `fetch` | no | Fetch implementation (default `window.fetch`). |
 | `mount` | no | Mount element (default `document.body`). |
 

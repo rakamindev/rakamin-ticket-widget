@@ -21,6 +21,11 @@ export type EmbedOptions = {
    * stack falls back to system-ui.
    */
   theme?: Theme;
+  /**
+   * Opt-in redesigned sign-in form (labelled fields, one primary action per step,
+   * field-level messages, visible focus). Default false: the form is unchanged.
+   */
+  loginV2?: boolean;
 };
 
 type Envelope<T> = { data?: T; error?: string };
@@ -170,6 +175,9 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     `border:1px solid ${T.colors.hairline};border-radius:${T.radius.lg}px;box-shadow:${T.shadows.sm};` +
     `padding:16px;font:${T.typography.size.md}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};`;
 
+  // loginV2 only: the default panel is content-box, so on narrow screens it overflows the viewport by 34px.
+  if (opts.loginV2 === true) panel.style.cssText += "box-sizing:border-box;width:min(414px,calc(100% - 40px));";
+
   const close = document.createElement("button");
   close.type = "button";
   close.textContent = "\u00d7";
@@ -181,6 +189,15 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
 
   panel.appendChild(close);
   root.append(btn, panel);
+  if (opts.loginV2 === true) {
+    close.id = "rkm-close";
+    const ring = document.createElement("style");
+    ring.textContent =
+      `#rkm-close{min-width:32px;min-height:32px;cursor:pointer;}` +
+      `#rkm-close:focus-visible{outline:2px solid ${T.colors.accent};outline-offset:2px;}` +
+      `#rkm-close:hover{filter:brightness(.94);}`;
+    root.appendChild(ring);
+  }
   host.appendChild(root);
 
   const el = (tag: string, text?: string) => {
@@ -245,7 +262,9 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     // A message from the previous view (e.g. "Token dikirim") must not leak
     // into the next one.
     note.textContent = "";
-    panel.replaceChildren(...nodes, note);
+    // Root cause of the missing ×: close lives inside panel, so replaceChildren dropped it on every view.
+    // loginV2 keeps it; flag off stays byte-identical.
+    panel.replaceChildren(...(opts.loginV2 === true ? [close] : []), ...nodes, note);
   }
   function say(message: string) {
     note.textContent = message;
@@ -259,7 +278,49 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     return back;
   }
 
+  type Field = "email" | "token";
+  type Tell = (message: string, kind: "error" | "ok", field: Field) => void;
+
+  // Request/verify logic shared by both login layouts; only the messaging differs.
+  function loginActions(
+    email: HTMLInputElement, token: HTMLInputElement, buttons: HTMLElement[], tell: Tell,
+    hooks: { busy?: (running: "send" | "verify" | null) => void; sent?: () => void } = {},
+  ) {
+    const sendLink = act(buttons, async () => {
+      const address = email.value.trim();
+      if (!EMAIL_RE.test(address)) return tell("Isi alamat email yang valid.", "error", "email");
+      hooks.busy?.("send");
+      try {
+        const res = await api<{ devToken?: string }>("/auth/request-link", {
+          method: "POST",
+          body: { email: address },
+        });
+        store.setItem(EMAIL_KEY, address);
+        if (opts.devMode === true && res.data?.devToken) token.value = res.data.devToken;
+        tell("Token dikirim ke email (berlaku 15 menit).", "ok", "token");
+        hooks.sent?.();
+      } catch (error) { tell(messageOf(error), "error", "email"); }
+      finally { hooks.busy?.(null); }
+    });
+    const verify = act(buttons, async () => {
+      if (!token.value.trim()) return tell("Isi token dari email.", "error", "token");
+      hooks.busy?.("verify");
+      try {
+        const res = await api<SessionData>("/auth/verify", {
+          method: "POST",
+          body: { token: token.value.trim(), embed: true },
+        });
+        if (!res.data?.session) throw new Error("embed_disabled");
+        store.setItem(KEY, res.data.session);
+        homeView();
+      } catch (error) { tell(messageOf(error), "error", "token"); }
+      finally { hooks.busy?.(null); }
+    });
+    return { sendLink, verify };
+  }
+
   function loginView(): void {
+    if (opts.loginV2 === true) return loginViewV2();
     const email = input("Email") as HTMLInputElement;
     email.type = "email";
     email.setAttribute("autocomplete", "email");
@@ -271,31 +332,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     send.type = "button";
     const go = button("Masuk");
     go.type = "submit";
-    const sendLink = act([send, go], async () => {
-      const address = email.value.trim();
-      if (!EMAIL_RE.test(address)) return say("Isi alamat email yang valid.");
-      try {
-        const res = await api<{ devToken?: string }>("/auth/request-link", {
-          method: "POST",
-          body: { email: address },
-        });
-        store.setItem(EMAIL_KEY, address);
-        if (opts.devMode === true && res.data?.devToken) token.value = res.data.devToken;
-        say("Token dikirim ke email (berlaku 15 menit).");
-      } catch (error) { say(messageOf(error)); }
-    });
-    const verify = act([send, go], async () => {
-      if (!token.value.trim()) return say("Isi token dari email.");
-      try {
-        const res = await api<SessionData>("/auth/verify", {
-          method: "POST",
-          body: { token: token.value.trim(), embed: true },
-        });
-        if (!res.data?.session) throw new Error("embed_disabled");
-        store.setItem(KEY, res.data.session);
-        homeView();
-      } catch (error) { say(messageOf(error)); }
-    });
+    const { sendLink, verify } = loginActions(email, token, [send, go], (message) => say(message));
     send.addEventListener("click", sendLink);
     // Enter in the form: no token typed yet means "send me a token".
     show(
@@ -303,6 +340,142 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
       el("p", "Pakai email kerja kamu. Kami kirim token ke email itu, lalu tempel di sini."),
       form(() => (token.value.trim() ? verify() : sendLink()), email, send, token, go),
     );
+  }
+
+  // loginV2: labelled fields, one primary action per step, field-level messages.
+  function loginViewV2(): void {
+    const C = T.colors;
+    const font = T.typography.fontFamily;
+    const css =
+      `.rkm-l input{display:block;width:100%;box-sizing:border-box;height:40px;margin:0;padding:0 12px;` +
+      `border:1px solid ${C.inputBorder};border-radius:${T.radius.md}px;background:${C.card};color:${C.ink};` +
+      `font:${T.typography.size.md}px/${T.typography.lineHeight.normal} ${font};}` +
+      `.rkm-l input::placeholder{color:${C.muted};opacity:1;}` +
+      `.rkm-l input:focus-visible{outline:2px solid ${C.accent};outline-offset:1px;border-color:${C.accent};}` +
+      `.rkm-l input[aria-invalid="true"]{border-color:${C.danger};}` +
+      `.rkm-l input[aria-invalid="true"]:focus-visible{outline-color:${C.danger};}` +
+      `.rkm-l button{cursor:pointer;}.rkm-l button:disabled{cursor:progress;opacity:.7;}` +
+      `.rkm-l button:focus-visible{outline:2px solid ${C.accent};outline-offset:2px;}` +
+      `.rkm-l button:hover:not(:disabled){filter:brightness(.94);}`;
+    const styleEl = el("style", css);
+
+    const text = (tag: string, content: string | undefined, style: string) => {
+      const node = el(tag, content);
+      node.style.cssText = `margin:0;font-family:${font};${style}`;
+      return node;
+    };
+    const title = text("h2", "Masuk",
+      `font-size:20px;font-weight:${T.typography.weight.bold};line-height:${T.typography.lineHeight.tight};color:${C.ink};`);
+    const intro = text("p", "Masuk dengan email kerja kamu. Kami kirim token sekali pakai ke email itu.",
+      `margin-top:6px;font-size:${T.typography.size.md}px;line-height:${T.typography.lineHeight.normal};color:${C.inkSecondary};`);
+
+    const fieldId = (name: Field) => `rkm-login-${name}`;
+    const label = (name: Field, content: string) => {
+      const node = text("label", content,
+        `display:block;margin-bottom:6px;font-size:${T.typography.size.sm}px;font-weight:${T.typography.weight.medium};line-height:${T.typography.lineHeight.tight};color:${C.ink};`);
+      node.setAttribute("for", fieldId(name));
+      return node;
+    };
+    const helper = (name: Field, content: string) => {
+      const node = text("p", content,
+        `margin-top:6px;font-size:${T.typography.size.sm}px;line-height:${T.typography.lineHeight.normal};color:${C.muted};`);
+      node.setAttribute("id", `${fieldId(name)}-help`);
+      node.setAttribute("aria-live", "polite");
+      return node;
+    };
+    const field = (name: Field, placeholder: string) => {
+      const node = el("input") as HTMLInputElement;
+      node.setAttribute("id", fieldId(name));
+      node.placeholder = placeholder;
+      node.setAttribute("aria-describedby", `${fieldId(name)}-help`);
+      return node;
+    };
+
+    const email = field("email", "nama@perusahaan.com");
+    email.type = "email";
+    email.setAttribute("autocomplete", "email");
+    const remembered = store.getItem(EMAIL_KEY);
+    if (remembered) email.value = remembered;
+    const token = field("token", "Tempel token di sini");
+    token.setAttribute("autocomplete", "one-time-code");
+    const emailHelp = helper("email", "Token dikirim ke alamat ini.");
+    const tokenHelp = helper("token", "Berlaku 15 menit sejak dikirim.");
+
+    const primaryCss =
+      `display:block;width:100%;height:40px;margin:16px 0 0;padding:0 16px;border:1px solid ${C.accent};` +
+      `border-radius:${T.radius.md}px;background:${C.accent};color:${C.buttonInk};` +
+      `font:${T.typography.weight.medium} ${T.typography.size.md}px/${T.typography.lineHeight.tight} ${font};`;
+    const quietCss =
+      `display:block;width:100%;height:40px;margin:16px 0 0;padding:0 16px;border:1px solid ${C.line};` +
+      `border-radius:${T.radius.md}px;background:${C.card};color:${C.ink};` +
+      `font:${T.typography.weight.medium} ${T.typography.size.md}px/${T.typography.lineHeight.tight} ${font};`;
+    const send = el("button", "Kirim token") as HTMLButtonElement;
+    send.type = "button";
+    send.style.cssText = primaryCss;
+    const go = el("button", "Masuk") as HTMLButtonElement;
+    go.type = "submit";
+    go.style.cssText = primaryCss;
+    const have = el("button", "Sudah punya token?") as HTMLButtonElement;
+    have.type = "button";
+    have.style.cssText =
+      `display:block;margin:12px 0 0;padding:6px 0;border:0;background:transparent;color:${C.accent};` +
+      `font:${T.typography.weight.medium} ${T.typography.size.sm}px/${T.typography.lineHeight.normal} ${font};` +
+      "text-decoration:underline;text-underline-offset:2px;";
+
+    const tokenGroup = el("div");
+    tokenGroup.style.cssText = "margin-top:16px;";
+    tokenGroup.hidden = true;
+    tokenGroup.append(label("token", "Token dari email"), token, tokenHelp, go);
+
+    const revealToken = () => {
+      tokenGroup.hidden = false;
+      have.style.display = "none"; // `hidden` loses to the display:block above
+    };
+    have.addEventListener("click", () => { revealToken(); token.focus(); });
+
+    const parts = { email: { input: email, help: emailHelp, idle: "Token dikirim ke alamat ini." },
+      token: { input: token, help: tokenHelp, idle: "Berlaku 15 menit sejak dikirim." } };
+    const paint = (name: Field, message: string, kind: "error" | "ok" | "idle") => {
+      const p = parts[name];
+      p.help.textContent = message;
+      p.help.style.cssText += `color:${kind === "error" ? C.danger : kind === "ok" ? C.accent : C.muted};` +
+        `font-weight:${kind === "idle" ? T.typography.weight.regular : T.typography.weight.medium};`;
+      if (kind === "error") p.input.setAttribute("aria-invalid", "true");
+      else p.input.removeAttribute("aria-invalid");
+    };
+    const tell: Tell = (message, kind, name) => {
+      for (const other of ["email", "token"] as const) paint(other, parts[other].idle, "idle");
+      paint(name, message, kind);
+    };
+    for (const name of ["email", "token"] as const) {
+      parts[name].input.addEventListener("input", () => paint(name, parts[name].idle, "idle"));
+    }
+
+    const { sendLink, verify } = loginActions(email, token, [send, go, have], tell, {
+      busy: (running) => {
+        send.textContent = running === "send" ? "Mengirim\u2026" : tokenGroup.hidden ? "Kirim token" : "Kirim ulang token";
+        go.textContent = running === "verify" ? "Memeriksa\u2026" : "Masuk";
+      },
+      sent: () => {
+        revealToken();
+        send.textContent = "Kirim ulang token";
+        send.style.cssText = quietCss;
+        token.focus();
+      },
+    });
+    send.addEventListener("click", sendLink);
+
+    const emailGroup = el("div");
+    emailGroup.append(label("email", "Email kerja"), email, emailHelp);
+    const wrap = el("div");
+    wrap.className = "rkm-l";
+    wrap.style.cssText = "padding:8px 8px 4px;";
+    wrap.append(
+      title, intro,
+      form(() => (token.value.trim() ? verify() : sendLink()),
+        ((emailGroup.style.cssText = "margin-top:20px;"), emailGroup), send, tokenGroup, have),
+    );
+    show(styleEl, wrap);
   }
 
   function homeView(): void {

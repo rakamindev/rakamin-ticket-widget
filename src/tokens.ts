@@ -9,6 +9,7 @@ export const colors = {
   accent: "#0f4c48",
   accentTint: "#e5f1ef",
   buttonInk: "#ffffff",
+  danger: "#b42318",
 } as const;
 
 export const typography = {
@@ -53,6 +54,7 @@ const enterprise = {
     accent: "#0f766e",
     accentTint: "#e7f5f2",
     buttonInk: "#ffffff",
+    danger: "#b42318",
   },
   typography: {
     ...typography,

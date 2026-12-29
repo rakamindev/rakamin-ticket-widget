@@ -28,6 +28,7 @@ class FakeEl {
   set id(value: string) { this.setAttribute("id", value); }
   setAttribute(name: string, value: string) { this.attrs.set(name, value); }
   getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+  removeAttribute(name: string) { this.attrs.delete(name); }
   appendChild(child: FakeEl) { child.parent = this; this.children.push(child); }
   append(...children: FakeEl[]) { for (const child of children) this.appendChild(child); }
   replaceChildren(...children: FakeEl[]) { this.children = []; this.append(...children); }
@@ -37,7 +38,8 @@ class FakeEl {
   addEventListener(name: string, listener: Listener) {
     this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
   }
-  focus() {}
+  focused = 0;
+  focus() { this.focused++; }
   all(): FakeEl[] { return [this, ...this.children.flatMap((c) => c.all())]; }
 }
 
@@ -317,5 +319,120 @@ describe("theme option", () => {
     expect(css).toContain("Inter, system-ui");
     expect(css).toContain("rgba(16, 24, 40, 0.08)");
     for (const warm of ["#0f4c48", "#1f1b16", "#e5dfd4", "Instrument Sans", "fonts.googleapis"]) expect(css).not.toContain(warm);
+  });
+});
+
+describe("loginV2 sign-in form", () => {
+  const open = async (extra: Record<string, unknown>, doFetch: typeof fetch = async () => json({}), seed: Record<string, string> = {}) => {
+    const doc = new FakeDoc();
+    vi.stubGlobal("document", doc);
+    const { items, storage } = mkStore(seed);
+    const calls: string[] = [];
+    const spy: typeof fetch = async (input, init) => { calls.push(`${init?.method} ${String(input)}`); return doFetch(input, init); };
+    createTicketWidget({ apiBase: "https://api.example", productId: "p1", fetch: spy, storage, ...extra });
+    const panel = childOf(childOf(doc.body, 0), 1);
+    await fire(childOf(childOf(doc.body, 0), 0), "click");
+    return { panel, calls, items };
+  };
+  const inputs = (panel: FakeEl) => panel.all().filter((n) => n.tagName === "input");
+  const shape = (panel: FakeEl) => panel.all().map((n) => `${n.tagName}:${n.textContent}:${n.style.cssText}`).join("\n");
+
+  it("flag off (default and explicit false) renders the same markup as today", async () => {
+    const a = await open({});
+    const b = await open({ loginV2: false });
+    expect(shape(b.panel)).toBe(shape(a.panel));
+    expect(a.panel.all().some((n) => n.tagName === "style" || n.tagName === "label")).toBe(false);
+    expect(inputs(a.panel)[0]?.getAttribute("aria-label")).toBe("Email");
+    expect(a.panel.all().find((n) => n.tagName === "h3")?.textContent).toBe("Masuk");
+  });
+
+  it("flag on: labelled fields, described by helper text, token step hidden until needed", async () => {
+    const { panel } = await open({ loginV2: true });
+    const [email, token] = inputs(panel);
+    const labels = panel.all().filter((n) => n.tagName === "label");
+    expect(labels.map((l) => [l.textContent, l.getAttribute("for")])).toEqual([
+      ["Email kerja", email!.getAttribute("id")],
+      ["Token dari email", token!.getAttribute("id")],
+    ]);
+    expect(email!.type).toBe("email");
+    expect(email!.getAttribute("autocomplete")).toBe("email");
+    expect(token!.getAttribute("autocomplete")).toBe("one-time-code");
+    for (const f of [email!, token!]) {
+      const help = panel.all().find((n) => n.getAttribute("id") === f.getAttribute("aria-describedby"));
+      expect(help?.getAttribute("aria-live")).toBe("polite");
+    }
+    expect(token!.parent?.hidden).toBe(true);
+    expect(panel.all().find((n) => n.tagName === "h2")?.textContent).toBe("Masuk");
+    expect(panel.all().find((n) => n.tagName === "style")?.textContent).toContain(":focus-visible");
+  });
+
+  it("flag on: invalid email shows a field error and makes no request", async () => {
+    const { panel, calls } = await open({ loginV2: true });
+    const [email] = inputs(panel);
+    email!.value = "nope";
+    await fire(byText(panel, "Kirim token"), "click");
+    expect(calls).toHaveLength(0);
+    expect(email!.getAttribute("aria-invalid")).toBe("true");
+    const help = panel.all().find((n) => n.getAttribute("id") === email!.getAttribute("aria-describedby"));
+    expect(help?.textContent).toBe("Isi alamat email yang valid.");
+    email!.value = "a@b.co";
+    await fire(email!, "input");
+    expect(help?.textContent).toBe("Token dikirim ke alamat ini.");
+    expect(email!.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("flag on: send calls /auth/request-link, reveals the token step, then verify signs in", async () => {
+    const fetcher: typeof fetch = async (input) =>
+      String(input).endsWith("/auth/verify") ? json({ session: "s" }) : json({});
+    const { panel, calls, items } = await open({ loginV2: true }, fetcher);
+    const [email, token] = inputs(panel);
+    email!.value = " a@b.co ";
+    await fire(byText(panel, "Kirim token"), "click");
+    expect(calls).toEqual(["POST https://api.example/auth/request-link"]);
+    expect(items.get("rkm-ticket-email")).toBe("a@b.co");
+    expect(token!.parent?.hidden).toBe(false);
+    expect(byText(panel, "Kirim ulang token")).toBeDefined();
+    token!.value = "abc";
+    await fire(formOf(panel), "submit");
+    expect(calls[1]).toBe("POST https://api.example/auth/verify");
+    expect(items.get("rkm-ticket-session")).toBe("s");
+    expect(byText(panel, "Tiket saya")).toBeDefined();
+  });
+
+  it("flag on: server error is mapped to fixed text on the email field; works in enterprise", async () => {
+    const { panel } = await open({ loginV2: true, theme: "enterprise" }, async () => json({ error: "rate_limited" }, 429));
+    const [email] = inputs(panel);
+    email!.value = "a@b.co";
+    await fire(byText(panel, "Kirim token"), "click");
+    const help = panel.all().find((n) => n.getAttribute("id") === email!.getAttribute("aria-describedby"));
+    expect(help?.textContent).toBe("Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.");
+    expect(shape(panel)).toContain("#0f766e");
+    expect(shape(panel)).not.toContain("#0f4c48");
+  });
+
+  it("flag on: × survives the first show (and later views), is labelled, sized, themed; click closes and refocuses the launcher", async () => {
+    const doc = new FakeDoc();
+    vi.stubGlobal("document", doc);
+    const { storage } = mkStore();
+    createTicketWidget({ apiBase: "https://api.example", productId: "p1", fetch: async () => json({}), storage, loginV2: true, theme: "enterprise" });
+    const root = childOf(doc.body, 0);
+    const launcher = childOf(root, 0);
+    const panel = childOf(root, 1);
+    await fire(launcher, "click");
+    const x = panel.children.find((n) => n.getAttribute("aria-label") === "Tutup");
+    expect(x).toBeDefined();
+    expect(x!.textContent).toBe("\u00d7");
+    expect(x!.style.cssText).toContain("width:34px;height:34px");
+    expect(root.all().find((n) => n.tagName === "style" && n.textContent.includes("#rkm-close:focus-visible"))).toBeDefined();
+    const before = launcher.focused;
+    await fire(x!, "click");
+    expect(panel.hidden).toBe(true);
+    expect(launcher.focused).toBe(before + 1);
+  });
+
+  it("flag off: panel has no × after the first show and no extra style node (unchanged)", async () => {
+    const { panel } = await open({});
+    expect(panel.all().some((n) => n.getAttribute("aria-label") === "Tutup")).toBe(false);
+    expect(panel.parent?.children).toHaveLength(2);
   });
 });
