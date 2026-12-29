@@ -9,7 +9,7 @@ export const colors = {
   accent: "#0f4c48",
   accentTint: "#e5f1ef",
   buttonInk: "#ffffff",
-  error: "#b42318",
+  danger: "#b42318",
   // uxFixes drawer surfaces, derived per theme (no fixed hover/paper in the stylesheet)
   accentDark: "#0a3a37",
   hoverBorder: "#b7d8d3",
@@ -68,7 +68,7 @@ const enterprise = {
     accent: "#0f766e",
     accentTint: "#e7f5f2",
     buttonInk: "#ffffff",
-    error: "#b42318",
+    danger: "#b42318",
     accentDark: "#115e59",
     hoverBorder: "#99d5cf",
     paper: "#f8fafc",
