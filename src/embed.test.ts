@@ -328,11 +328,16 @@ describe("loginV2 sign-in form", () => {
     vi.stubGlobal("document", doc);
     const { items, storage } = mkStore(seed);
     const calls: string[] = [];
-    const spy: typeof fetch = async (input, init) => { calls.push(`${init?.method} ${String(input)}`); return doFetch(input, init); };
+    const bodies: string[] = [];
+    const spy: typeof fetch = async (input, init) => {
+      calls.push(`${init?.method} ${String(input)}`);
+      bodies.push(String(init?.body));
+      return doFetch(input, init);
+    };
     createTicketWidget({ apiBase: "https://api.example", productId: "p1", fetch: spy, storage, ...extra });
     const panel = childOf(childOf(doc.body, 0), 1);
     await fire(childOf(childOf(doc.body, 0), 0), "click");
-    return { panel, calls, items };
+    return { panel, calls, bodies, items };
   };
   const inputs = (panel: FakeEl) => panel.all().filter((n) => n.tagName === "input");
   const shape = (panel: FakeEl) => panel.all().map((n) => `${n.tagName}:${n.textContent}:${n.style.cssText}`).join("\n");
@@ -341,6 +346,17 @@ describe("loginV2 sign-in form", () => {
     const a = await open({});
     const b = await open({ loginV2: false });
     expect(shape(b.panel)).toBe(shape(a.panel));
+    expect(shape(a.panel)).toMatchInlineSnapshot(`
+      "div::position:fixed;bottom:76px;right:20px;z-index:2147483001;width:min(380px,calc(100% - 40px));max-height:70vh;overflow:auto;background:#ffffff;color:#1f1b16;border:1px solid rgba(31, 27, 22, 0.10);border-radius:12px;box-shadow:0 1px 2px rgba(31, 27, 22, 0.06);padding:16px;font:14px/1.5 "Instrument Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      h3:Masuk:
+      p:Pakai email kerja kamu. Kami kirim token ke email itu, lalu tempel di sini.:
+      form::
+      input::display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px;border:1px solid #8a8378;border-radius:8px;background:#ffffff;color:#1f1b16;font:14px/1.5 "Instrument Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      button:Kirim token:margin:4px 6px 4px 0;padding:8px 12px;border:1px solid #0f4c48;border-radius:8px;background:#0f4c48;color:#ffffff;font:500 14px/1.5 "Instrument Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;cursor:pointer;
+      input::display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px;border:1px solid #8a8378;border-radius:8px;background:#ffffff;color:#1f1b16;font:14px/1.5 "Instrument Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      button:Masuk:margin:4px 6px 4px 0;padding:8px 12px;border:1px solid #0f4c48;border-radius:8px;background:#0f4c48;color:#ffffff;font:500 14px/1.5 "Instrument Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;cursor:pointer;
+      p::margin:8px 0 0;color:#6b6257;font:13px/1.5 "Instrument Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;"
+    `);
     expect(a.panel.all().some((n) => n.tagName === "style" || n.tagName === "label")).toBe(false);
     expect(inputs(a.panel)[0]?.getAttribute("aria-label")).toBe("Email");
     expect(a.panel.all().find((n) => n.tagName === "h3")?.textContent).toBe("Masuk");
@@ -423,11 +439,38 @@ describe("loginV2 sign-in form", () => {
     expect(x).toBeDefined();
     expect(x!.textContent).toBe("\u00d7");
     expect(x!.style.cssText).toContain("width:34px;height:34px");
-    expect(root.all().find((n) => n.tagName === "style" && n.textContent.includes("#rkm-close:focus-visible"))).toBeDefined();
+    expect(root.all().find((n) => n.tagName === "style" && n.textContent.includes(".rkm-x:focus-visible"))).toBeDefined();
     const before = launcher.focused;
     await fire(x!, "click");
     expect(panel.hidden).toBe(true);
     expect(launcher.focused).toBe(before + 1);
+  });
+
+  it("request/verify bodies are identical on both flag paths", async () => {
+    const fetcher: typeof fetch = async (input) =>
+      String(input).endsWith("/auth/verify") ? json({ session: "s" }) : json({});
+    for (const extra of [{}, { loginV2: true }]) {
+      const { panel, bodies } = await open(extra, fetcher);
+      const [email, token] = inputs(panel);
+      email!.value = " a@b.co ";
+      await fire(byText(panel, "Kirim token"), "click");
+      token!.value = " abc ";
+      await fire(formOf(panel), "submit");
+      expect(bodies.slice(-2)).toEqual(['{"email":"a@b.co"}', '{"token":"abc","embed":true}']);
+    }
+  });
+
+  it("flag on: after \"Sudah punya token?\" only Masuk is primary and send keeps its label until a token is sent", async () => {
+    const { panel } = await open({ loginV2: true });
+    const [email] = inputs(panel);
+    const send = byText(panel, "Kirim token");
+    const primary = send.style.cssText;
+    await fire(byText(panel, "Sudah punya token?"), "click");
+    expect(send.style.cssText).not.toBe(primary);
+    expect(send.style.cssText).toContain("background:#ffffff");
+    email!.value = "a@b.co";
+    await fire(send, "click");
+    expect(send.textContent).toBe("Kirim ulang token");
   });
 
   it("flag off: panel has no × after the first show and no extra style node (unchanged)", async () => {

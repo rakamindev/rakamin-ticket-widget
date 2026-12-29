@@ -190,12 +190,12 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   panel.appendChild(close);
   root.append(btn, panel);
   if (opts.loginV2 === true) {
-    close.id = "rkm-close";
+    close.className = "rkm-x";
     const ring = document.createElement("style");
     ring.textContent =
-      `#rkm-close{min-width:32px;min-height:32px;cursor:pointer;}` +
-      `#rkm-close:focus-visible{outline:2px solid ${T.colors.accent};outline-offset:2px;}` +
-      `#rkm-close:hover{filter:brightness(.94);}`;
+      `.rkm-x{min-width:32px;min-height:32px;cursor:pointer;}` +
+      `.rkm-x:focus-visible{outline:2px solid ${T.colors.accent};outline-offset:2px;}` +
+      `.rkm-x:hover{filter:brightness(.94);}`;
     root.appendChild(ring);
   }
   host.appendChild(root);
@@ -431,7 +431,9 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
       tokenGroup.hidden = false;
       have.style.display = "none"; // `hidden` loses to the display:block above
     };
-    have.addEventListener("click", () => { revealToken(); token.focus(); });
+    // "Kirim token" stays the only primary action until a token is really sent.
+    let sentOnce = false;
+    have.addEventListener("click", () => { revealToken(); send.style.cssText = quietCss; token.focus(); });
 
     const parts = { email: { input: email, help: emailHelp, idle: "Token dikirim ke alamat ini." },
       token: { input: token, help: tokenHelp, idle: "Berlaku 15 menit sejak dikirim." } };
@@ -453,10 +455,11 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
 
     const { sendLink, verify } = loginActions(email, token, [send, go, have], tell, {
       busy: (running) => {
-        send.textContent = running === "send" ? "Mengirim\u2026" : tokenGroup.hidden ? "Kirim token" : "Kirim ulang token";
+        send.textContent = running === "send" ? "Mengirim\u2026" : sentOnce ? "Kirim ulang token" : "Kirim token";
         go.textContent = running === "verify" ? "Memeriksa\u2026" : "Masuk";
       },
       sent: () => {
+        sentOnce = true;
         revealToken();
         send.textContent = "Kirim ulang token";
         send.style.cssText = quietCss;
