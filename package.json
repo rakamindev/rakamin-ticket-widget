@@ -20,11 +20,15 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "smoke": "npm run build && node scripts/smoke-pack.mjs",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "lint": "eslint ."
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.8",
+    "eslint": "^9.39.5",
     "typescript": "^5.9.2",
+    "typescript-eslint": "^8.78.0",
     "vitest": "^5.1.0"
   },
   "description": "Rakamin Ticket widget installed in each client product: import { createTicketWidget } from '@rakamin-eng/widget/embed'. No Rakamin URL, no iframe.",
@@ -34,5 +38,7 @@
   },
   "engines": {
     "node": ">=18"
-  }
+  },
+  "license": "UNLICENSED",
+  "sideEffects": false
 }
