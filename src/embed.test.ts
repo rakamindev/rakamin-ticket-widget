@@ -504,7 +504,6 @@ describe("uxFixes (T-16)", () => {
       await fire(launcher, "click");
       await fire(byText(panel, "Lapor masalah"), "click");
       const fields = panel.all().filter((n) => n.tagName === "input" || n.tagName === "textarea");
-      const file = fields.find((n) => n.type === "file")!;
       for (const f of fields.filter((n) => n.type !== "file")) {
         expect(f.getAttribute("aria-required")).toBe(ux ? "true" : null);
         expect(f.placeholder.endsWith(" *")).toBe(ux);
