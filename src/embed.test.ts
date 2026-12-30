@@ -703,6 +703,91 @@ describe("uxFixes (T-16)", () => {
       for (const classic of ["#0a3a37", "#b7d8d3", "#f7f4ee", "#efe9df"]) expect(css).not.toContain(classic);
     });
   });
+
+  describe("navV1 (T-31)", () => {
+    const api: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/help/articles")) return json({ articles: [{ title: "Reset password", body: "Buka menu." }] });
+      if (url.endsWith("/tickets")) return json([{ id: "1234567890", summary: "Tidak bisa login", state: "accepted" }]);
+      return json([]);
+    };
+    const open = async (navV1: boolean, ux = true) => {
+      const m = mk(ux, api, loggedIn, { navV1 });
+      await fire(m.launcher, "click");
+      return m;
+    };
+    const tick = () => new Promise((r) => setTimeout(r));
+    const backBtn = (p: FakeEl) => p.all().find((n) => n.className === "back-btn")!;
+    const title = (p: FakeEl) => p.all().find((n) => n.tagName === "h2")!.textContent;
+    const body = (p: FakeEl) => p.all().find((n) => n.className === "body") as FakeEl & { scrollTop: number };
+
+    it("T-31 on: Artikel replaces Cari bantuan everywhere; no assistant entry", async () => {
+      const { panel } = await open(true);
+      expect(texts(panel)).not.toContain("Cari bantuan");
+      expect(texts(panel)).not.toContain("Tanya asisten");
+      await fire(byText(panel, "Artikel"), "click");
+      await tick();
+      expect(title(panel)).toBe("Artikel");
+      expect(panel.all().find((n) => n.tagName === "input" && n.type === "search" && n.placeholder === "Cari artikel…")).toBeDefined();
+      await fire(byText(panel, "Reset password"), "click");
+      expect(title(panel)).toBe("Artikel");
+    });
+
+    it("T-31 on: Back walks the history (article -> Artikel with query + scroll -> home); Tiket saya -> home", async () => {
+      const { panel } = await open(true);
+      await fire(byText(panel, "Artikel"), "click");
+      await tick();
+      panel.all().find((n) => n.tagName === "input")!.value = "reset";
+      await fire(formOf(panel), "submit");
+      await tick();
+      body(panel).scrollTop = 120;
+      await fire(byText(panel, "Reset password"), "click");
+      body(panel).scrollTop = 0;
+      await fire(backBtn(panel), "click");
+      await tick();
+      expect(title(panel)).toBe("Artikel");
+      expect(panel.all().find((n) => n.tagName === "input")!.value).toBe("reset");
+      expect(panel.all().find((n) => n.className === "h-label")?.textContent).toBe("Hasil pencarian");
+      expect(body(panel).scrollTop).toBe(120);
+      await fire(backBtn(panel), "click"); // first view after home -> home
+      await tick();
+      expect(title(panel)).toBe("Bantuan");
+      await fire(byText(panel, "Tiket saya"), "click");
+      await tick();
+      expect(title(panel)).toBe("Tiket saya");
+      await fire(backBtn(panel), "click");
+      await tick();
+      expect(title(panel)).toBe("Bantuan");
+    });
+
+    it("T-31 on: Escape still closes the widget", async () => {
+      const { panel, doc } = await open(true);
+      await fire(byText(panel, "Artikel"), "click");
+      await tick();
+      for (const l of doc.listeners.get("keydown") ?? []) l({ target: panel, key: "Escape" });
+      expect(panel.hidden).toBe(true);
+    });
+
+    it("T-31 off: old texts and old back behaviour (back goes home)", async () => {
+      const { panel } = await open(false);
+      expect(texts(panel)).toContain("Cari bantuan");
+      expect(backBtn(panel).getAttribute("aria-label")).toBe("Kembali ke Bantuan");
+      await fire(byText(panel, "Cari bantuan"), "click");
+      await tick();
+      expect(title(panel)).toBe("Cari bantuan");
+      await fire(byText(panel, "Reset password"), "click");
+      await fire(backBtn(panel), "click");
+      await tick();
+      expect(title(panel)).toBe("Bantuan"); // old: straight home, no Artikel list in between
+    });
+
+    it("T-31 navV1 without uxFixes: labels only", async () => {
+      const { panel } = await open(true, false);
+      await fire(byText(panel, "Bantuan"), "click");
+      await tick();
+      expect(panel.all().some((n) => n.tagName === "input" && n.placeholder === "Cari artikel")).toBe(true);
+    });
+  });
 });
 
 describe("loginV2 sign-in form", () => {
