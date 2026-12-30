@@ -730,8 +730,19 @@ describe("uxFixes (T-16)", () => {
       expect(panel.all().find((n) => n.tagName === "input" && n.type === "search" && n.placeholder === "Cari artikel…")).toBeDefined();
       await fire(byText(panel, "Reset password"), "click");
       expect(title(panel)).toBe("Artikel");
-      expect(texts(panel)).toContain("Semua artikel");
-      expect(texts(panel)).not.toContain("Semua bantuan");
+      // server parity: no in-body back, no invented meta, no "populer" label
+      for (const gone of ["Semua artikel", "Semua bantuan", "menit baca", "populer", "Populer"]) expect(texts(panel)).not.toContain(gone);
+      expect(backBtn(panel).hidden).toBe(false);
+    });
+
+    it("T-31 on: Artikel home card uses the document icon; off keeps the book icon", async () => {
+      const iconOf = (p: FakeEl) => byText(p, "Artikel").all().find((n) => n.innerHTML.includes("<svg"))!.innerHTML;
+      const on = await open(true);
+      expect(iconOf(on.panel)).toContain("M14 3v5h5");
+      const off = await open(false);
+      const offIcon = byText(off.panel, "Cari bantuan").all().find((n) => n.innerHTML.includes("<svg"))!.innerHTML;
+      expect(offIcon).not.toContain("M14 3v5h5");
+      expect(offIcon).toContain("M4 5.5A2.5");
     });
 
     it("T-31 on: Back walks the history (article -> Artikel with query + scroll -> home); Tiket saya -> home", async () => {

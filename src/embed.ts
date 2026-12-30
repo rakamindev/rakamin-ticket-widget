@@ -685,7 +685,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
       const hi = make("p", "home-hi", "Ada yang bisa kami bantu?");
       const entries = make("div", "home-entries");
       entries.append(
-        card("entry", "book", artikel, "Panduan dan jawaban untuk masalah umum", () => go(() => helpView())),
+        card("entry", navV1 ? "doc" : "book", artikel, "Panduan dan jawaban untuk masalah umum", () => go(() => helpView())),
         card("entry", "ticket", "Tiket saya", "Lihat status laporan kamu", () => go(() => ticketsView())),
       );
       const home = make("div", "home");
@@ -844,7 +844,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   function articleView(article: HelpArticle, search: string): void {
     chrome = { back: true, reading: true };
     const toList = make("button", "link back");
-    toList.append(withIcon("back", 14), make("span", "", navV1 ? "Semua artikel" : "Semua bantuan"));
+    toList.append(withIcon("back", 14), make("span", "", "Semua bantuan"));
     toList.addEventListener("click", () => void (nav ? back() : helpView(search)));
     const cta = make("div", "h-cta", "");
     const report = button("Lapor masalah");
@@ -852,7 +852,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     cta.append(make("p", "", "Belum ketemu jawabannya?"), report);
     show(
       heading(artikel),
-      toList,
+      ...(nav ? [] : [toList]), // navV1: the header Back is the only Back
       make("h3", "h-title-big", article.title),
       articleBody(article.body),
       cta,
