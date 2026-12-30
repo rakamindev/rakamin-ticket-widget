@@ -731,6 +731,8 @@ describe("uxFixes (T-16)", () => {
       expect(panel.all().find((n) => n.tagName === "input" && n.type === "search" && n.placeholder === "Cari artikel…")).toBeDefined();
       await fire(byText(panel, "Reset password"), "click");
       expect(title(panel)).toBe("Artikel");
+      expect(texts(panel)).toContain("Semua artikel");
+      expect(texts(panel)).not.toContain("Semua bantuan");
     });
 
     it("T-31 on: Back walks the history (article -> Artikel with query + scroll -> home); Tiket saya -> home", async () => {
@@ -776,6 +778,7 @@ describe("uxFixes (T-16)", () => {
       await tick();
       expect(title(panel)).toBe("Cari bantuan");
       await fire(byText(panel, "Reset password"), "click");
+      expect(texts(panel)).toContain("Semua bantuan");
       await fire(backBtn(panel), "click");
       await tick();
       expect(title(panel)).toBe("Bantuan"); // old: straight home, no Artikel list in between

@@ -844,7 +844,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   function articleView(article: HelpArticle, search: string): void {
     chrome = { back: true, reading: true };
     const toList = make("button", "link back");
-    toList.append(withIcon("back", 14), make("span", "", "Semua bantuan"));
+    toList.append(withIcon("back", 14), make("span", "", navV1 ? "Semua artikel" : "Semua bantuan"));
     toList.addEventListener("click", () => void (nav ? back() : helpView(search)));
     const cta = make("div", "h-cta", "");
     const report = button("Lapor masalah");
