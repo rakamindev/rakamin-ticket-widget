@@ -24,7 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
-    "typescript": "^5.9.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.0"
   },
   "description": "Rakamin Ticket widget installed in each client product: import { createTicketWidget } from '@rakamin-eng/widget/embed'. No Rakamin URL, no iframe.",
