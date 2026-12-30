@@ -3,7 +3,8 @@
 // host passes `apiBase` and the UI renders in the host page, with no iframe.
 // Auth: magic-link token -> signed session token sent as Authorization: Bearer.
 
-import { themeTokens, type Theme } from "./tokens.js";
+import { drawerCss, icon } from "./drawer.js";
+import { drawer, themeTokens, type Theme } from "./tokens.js";
 
 export type EmbedOptions = {
   apiBase: string;
@@ -24,8 +25,16 @@ export type EmbedOptions = {
   /**
    * Opt-in redesigned sign-in form (labelled fields, one primary action per step,
    * field-level messages, visible focus). Default false: the form is unchanged.
+   * Ignored when `uxFixes` is on (the drawer look has its own sign-in).
    */
   loginV2?: boolean;
+  /**
+   * Opt-in UX/a11y fixes, default false (off = 0.3.0 behaviour): Shadow DOM mount, focus
+   * trap, role="alert" errors, 16 px inputs and 44 px targets, focus ring, aria-labelledby,
+   * specific texts for email_not_registered / origin_not_allowed / service_unavailable,
+   * required "Hasil yang diharapkan", and removal of legacy 0.2.1 localStorage keys.
+   */
+  uxFixes?: boolean;
 };
 
 type Envelope<T> = { data?: T; error?: string };
@@ -50,6 +59,12 @@ const MESSAGES: Record<string, string> = {
   http_429: "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.",
   http_413: "Lampiran terlalu besar.",
 };
+// Only used with uxFixes; without it these codes keep the generic text.
+const UX_MESSAGES: Record<string, string> = {
+  email_not_registered: "Email ini belum terdaftar. Hubungi admin produk kamu.",
+  origin_not_allowed: "Situs ini belum diizinkan memakai widget. Hubungi admin produk kamu.",
+  service_unavailable: "Layanan sedang tidak tersedia. Coba lagi sebentar lagi.",
+};
 const STATES: Record<string, string> = {
   new: "Baru",
   needs_info: "Butuh info",
@@ -70,8 +85,9 @@ class ApiError extends Error {
   constructor(message: string, readonly status = 0) { super(message); }
 }
 
-function messageOf(error: unknown): string {
-  return (error instanceof Error && MESSAGES[error.message]) || GENERIC;
+function lookup(error: unknown, ux: boolean): string {
+  const code = error instanceof Error ? error.message : "";
+  return MESSAGES[code] || (ux && UX_MESSAGES[code]) || GENERIC;
 }
 
 // sessionStorage by default (cleared with the tab); in-memory when storage is
@@ -102,6 +118,14 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   const store = safeStorage(opts.storage);
   const doFetch = opts.fetch ?? window.fetch.bind(window);
   const host = opts.mount ?? document.body;
+  const ux = opts.uxFixes === true;
+  const messageOf = (error: unknown) => lookup(error, ux);
+  if (ux) {
+    // Legacy 0.2.1 keys; skipped when the host itself uses localStorage as the store.
+    try {
+      if (opts.storage !== localStorage) { localStorage.removeItem(KEY); localStorage.removeItem(EMAIL_KEY); }
+    } catch { /* ignore */ }
+  }
   const pending = new Set<AbortController>();
   let view = 0; // bumped on every navigation so late responses are dropped
   let busy = false;
@@ -156,9 +180,24 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   const btn = document.createElement("button");
   btn.type = "button";
   btn.textContent = opts.label ?? "Lapor masalah";
+  const make = (tag: string, cls = "", text?: string) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text; // textContent only: ticket text is untrusted
+    return node;
+  };
+  const withIcon = (name: string, size?: number) => {
+    const node = make("span");
+    node.innerHTML = icon(name, size); // static SVG strings from drawer.ts only
+    return node;
+  };
+  if (ux) {
+    btn.className = "launcher";
+    btn.replaceChildren(withIcon("help", drawer.launcher.size + 5), make("span", "", opts.label ?? "Lapor masalah"));
+  }
   btn.setAttribute("aria-haspopup", "dialog");
   btn.setAttribute("aria-expanded", "false");
-  btn.style.cssText =
+  if (!ux) btn.style.cssText =
     `position:fixed;bottom:20px;${side}z-index:2147483000;padding:12px 18px;border:0;border-radius:${T.radius.md}px;` +
     `background:${T.colors.accent};color:${T.colors.buttonInk};` +
     `font:${T.typography.weight.bold} ${T.typography.size.md}px/${T.typography.lineHeight.tight} ${T.typography.fontFamily};` +
@@ -168,86 +207,151 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   panel.hidden = true;
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-label", "Rakamin Ticket");
-  panel.style.cssText =
+  // Name = hidden brand + the view's heading ("Rakamin Ticket Halo").
+  if (ux) panel.setAttribute("aria-labelledby", "rkm-ticket-brand rkm-ticket-title");
+  else panel.setAttribute("aria-label", "Rakamin Ticket");
+  if (!ux) panel.style.cssText =
     `position:fixed;bottom:76px;${side}z-index:2147483001;width:min(380px,calc(100% - 40px));` +
     `max-height:70vh;overflow:auto;background:${T.colors.card};color:${T.colors.ink};` +
     `border:1px solid ${T.colors.hairline};border-radius:${T.radius.lg}px;box-shadow:${T.shadows.sm};` +
-    `padding:16px;font:${T.typography.size.md}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};`;
+    `padding:16px;` +
+    `font:${T.typography.size.md}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};`;
 
   // loginV2 only: the default panel is content-box, so on narrow screens it overflows the viewport by 34px.
-  if (opts.loginV2 === true) panel.style.cssText += "box-sizing:border-box;width:min(414px,calc(100% - 40px));";
+  if (opts.loginV2 === true && !ux) panel.style.cssText += "box-sizing:border-box;width:min(414px,calc(100% - 40px));";
 
   const close = document.createElement("button");
   close.type = "button";
   close.textContent = "\u00d7";
   close.setAttribute("aria-label", "Tutup");
-  close.style.cssText =
+  if (!ux) close.style.cssText =
     `position:absolute;top:8px;right:10px;width:34px;height:34px;border:0;border-radius:${T.radius.md}px;` +
     `background:${T.colors.accentTint};color:${T.colors.ink};` +
     `font:${T.typography.weight.regular} 20px/1 ${T.typography.fontFamily};cursor:pointer;`;
+  if (ux) { close.className = "x"; close.textContent = ""; close.innerHTML = icon("close", 16); }
 
-  panel.appendChild(close);
-  root.append(btn, panel);
-  if (opts.loginV2 === true) {
-    close.className = "rkm-x";
-    const ring = document.createElement("style");
-    ring.textContent =
-      `.rkm-x{min-width:32px;min-height:32px;cursor:pointer;}` +
-      `.rkm-x:focus-visible{outline:2px solid ${T.colors.accent};outline-offset:2px;}` +
-      `.rkm-x:hover{filter:brightness(.94);}`;
-    root.appendChild(ring);
+  const el = (tag: string, text?: string) => make(tag, "", text);
+  // uxFixes: content swaps inside `content`; the header, close button and live regions persist.
+  const content = el("div");
+  const overlay = make("div", "overlay");
+  const titleEl = make("h2");
+  titleEl.id = "rkm-ticket-title";
+  titleEl.setAttribute("tabindex", "-1");
+  const backBtn = make("button", "back-btn");
+  backBtn.setAttribute("type", "button");
+  backBtn.setAttribute("aria-label", "Kembali ke Bantuan");
+  backBtn.innerHTML = icon("back", 16);
+  const brand = el("span", "Rakamin Ticket");
+  brand.id = "rkm-ticket-brand";
+  brand.className = "sr"; // hidden brand: part of the dialog's accessible name
+  let shadow: ShadowRoot | null = null;
+  let panelBody = content; // uxFixes: the scrolling .body
+  if (ux) {
+    root.style.cssText = "all:initial!important"; // host CSS cannot restyle the root
+    shadow = root.attachShadow({ mode: "open" });
+    const css = el("style");
+    css.textContent = drawerCss(T, opts.position === "left" ? "left" : "right");
+    const head = make("div", "head"), brandBox = make("div", "brand");
+    panelBody = make("div", "body");
+    panel.className = "sheet";
+    brandBox.append(backBtn, titleEl);
+    head.append(brandBox, close);
+    panel.append(head, brand, panelBody);
+    overlay.hidden = true;
+    overlay.appendChild(panel);
+    shadow.append(css, btn, overlay);
+  } else {
+    panel.appendChild(close);
+    root.append(btn, panel);
+    if (opts.loginV2 === true) {
+      close.className = "rkm-x";
+      const ring = document.createElement("style");
+      ring.textContent =
+        `.rkm-x{min-width:32px;min-height:32px;cursor:pointer;}` +
+        `.rkm-x:focus-visible{outline:2px solid ${T.colors.accent};outline-offset:2px;}` +
+        `.rkm-x:hover{filter:brightness(.94);}`;
+      root.appendChild(ring);
+    }
   }
   host.appendChild(root);
 
-  const el = (tag: string, text?: string) => {
-    const node = document.createElement(tag);
-    if (text) node.textContent = text; // textContent only: ticket text is untrusted
-    return node;
-  };
-  const input = (placeholder: string, multi = false) => {
+  const input = (placeholder: string, multi = false, required = false) => {
     const node = el(multi ? "textarea" : "input") as HTMLInputElement;
-    node.placeholder = placeholder;
+    node.placeholder = ux && required ? `${placeholder} *` : placeholder; // visible required marker
     node.setAttribute("aria-label", placeholder);
-    node.style.cssText =
+    if (ux && required) node.setAttribute("aria-required", "true"); // not `required`: native bubbles would bypass our inline errors
+    if (ux) node.addEventListener("input", () => clearInvalid());
+    else node.style.cssText =
       `display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px;` +
       `border:1px solid ${T.colors.inputBorder};border-radius:${T.radius.md}px;` +
       `background:${T.colors.card};color:${T.colors.ink};` +
       `font:${T.typography.size.md}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};`;
     return node;
   };
+  // uxFixes: visible <label> above a field (the drawer's label + field pattern).
+  let uid = 0;
+  const field = (node: HTMLElement): HTMLElement[] => {
+    if (!ux) return [node];
+    node.id = node.id || `rkm-f${++uid}`;
+    const mark = node.getAttribute("aria-required") ? " *" : "";
+    const label = el("label", (node.getAttribute("aria-label") ?? "") + mark);
+    label.setAttribute("for", node.id);
+    return [label, node];
+  };
   const button = (text: string) => {
     const node = el("button", text) as HTMLButtonElement;
-    node.style.cssText =
+    if (ux) node.className = "primary";
+    else node.style.cssText =
       `margin:4px 6px 4px 0;padding:8px 12px;border:1px solid ${T.colors.accent};` +
       `border-radius:${T.radius.md}px;background:${T.colors.accent};color:${T.colors.buttonInk};` +
       `font:${T.typography.weight.medium} ${T.typography.size.md}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};` +
-      "cursor:pointer;";
+      `cursor:pointer;`;
     return node;
   };
   const quietButton = (text: string) => {
     const node = el("button", text);
-    node.style.cssText =
+    if (ux) node.className = "secondary";
+    else node.style.cssText =
       `margin:4px 6px 4px 0;padding:8px 12px;border:1px solid ${T.colors.line};` +
       `border-radius:${T.radius.md}px;background:${T.colors.card};color:${T.colors.ink};` +
       `font:${T.typography.weight.medium} ${T.typography.size.md}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};` +
-      "cursor:pointer;";
+      `cursor:pointer;`;
     return node;
   };
   const note = el("p");
   note.setAttribute("aria-live", "polite");
-  note.style.cssText =
-    `margin:8px 0 0;color:${T.colors.muted};` +
-    `font:${T.typography.size.sm}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};`;
+  const msgCss = (color: string, weight = "") =>
+    `margin:8px 0 0;color:${color};font:${weight}${T.typography.size.sm}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};`;
+  // uxFixes: errors go to a persistent role="alert" node, status stays in the polite note.
+  const alertNode = el("p");
+  alertNode.id = "rkm-ticket-alert";
+  alertNode.setAttribute("role", "alert");
+  if (ux) { note.className = "msg ok"; alertNode.className = "msg"; panelBody.append(content, note, alertNode); }
+  else {
+    note.style.cssText = msgCss(T.colors.muted);
+    alertNode.style.cssText = msgCss(T.colors.danger, `${T.typography.weight.medium} `);
+  }
+  let invalid: HTMLElement | null = null;
+  function clearInvalid() {
+    invalid?.removeAttribute("aria-invalid");
+    invalid?.removeAttribute("aria-describedby");
+    invalid = null;
+  }
 
   // Disables the given buttons while `fn` runs; a second click is ignored.
   const act = (buttons: HTMLElement[], fn: () => Promise<void>) => async () => {
     if (busy) return;
     busy = true;
+    clearInvalid();
+    const labels = buttons.map((b) => b.textContent);
     for (const b of buttons) (b as HTMLButtonElement).disabled = true;
+    if (ux) for (const b of buttons) b.textContent = "Memproses\u2026";
     try { await fn(); } finally {
       busy = false;
-      for (const b of buttons) (b as HTMLButtonElement).disabled = false;
+      for (const [i, b] of buttons.entries()) {
+        (b as HTMLButtonElement).disabled = false;
+        if (ux) b.textContent = labels[i] ?? "";
+      }
     }
   };
   const form = (onSubmit: () => Promise<void>, ...nodes: Node[]) => {
@@ -257,6 +361,8 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     return node;
   };
 
+  // uxFixes: per-view chrome (back button, 780 px reading sheet, vertically centred form), consumed by show().
+  let chrome: { back?: boolean; reading?: boolean; center?: boolean } = {};
   function show(...nodes: Node[]) {
     view++;
     // A message from the previous view (e.g. "Token dikirim") must not leak
@@ -264,12 +370,32 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     note.textContent = "";
     // Root cause of the missing ×: close lives inside panel, so replaceChildren dropped it on every view.
     // loginV2 keeps it; flag off stays byte-identical.
-    panel.replaceChildren(...(opts.loginV2 === true ? [close] : []), ...nodes, note);
+    if (!ux) return panel.replaceChildren(...(opts.loginV2 === true ? [close] : []), ...nodes, note);
+    alertNode.textContent = "";
+    note.className = "msg ok";
+    backBtn.hidden = !chrome.back;
+    panel.className = chrome.reading ? "sheet reading" : "sheet";
+    content.className = chrome.center ? "form-center" : "";
+    panelBody.className = chrome.center ? "body centered" : "body";
+    chrome = {};
+    content.replaceChildren(...nodes.filter((n) => n !== titleEl));
+    if (!panel.hidden) titleEl.focus(); // heading, not the close button
   }
-  function say(message: string) {
-    note.textContent = message;
+  // `field`: the offending input; it is flagged invalid, linked to the alert and focused.
+  function say(message: string, status = false, target?: HTMLElement) {
+    if (!ux) return void (note.textContent = message);
+    clearInvalid();
+    note.textContent = status ? message : "";
+    alertNode.textContent = status ? "" : message;
+    if (target && !status) {
+      target.setAttribute("aria-invalid", "true");
+      target.setAttribute("aria-describedby", "rkm-ticket-alert");
+      target.focus();
+      invalid = target;
+    }
   }
   function heading(text: string) {
+    if (ux) { titleEl.textContent = text; return titleEl; }
     return el("h3", text);
   }
   function backToHome(): HTMLElement {
@@ -277,6 +403,32 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     back.addEventListener("click", () => homeView());
     return back;
   }
+  const linkTo = (text: string, go: () => void) => {
+    const node = el("button", text);
+    node.className = "link";
+    node.addEventListener("click", go);
+    return node;
+  };
+  // uxFixes: tappable card (home entry / help article) with icon, title and optional subtitle.
+  const card = (cls: string, ic: string, title: string, sub: string | undefined, go: () => void) => {
+    const node = el("button");
+    node.className = cls;
+    const main = make("span", cls === "entry" ? "entry-main" : "h-main");
+    main.append(make(cls === "entry" ? "b" : "span", cls === "entry" ? "" : "h-title", title), ...(sub ? [make(cls === "entry" ? "small" : "span", cls === "entry" ? "" : "h-meta", sub)] : []));
+    const chev = withIcon("chev", 16);
+    chev.className = cls === "entry" ? "chev" : "h-chev";
+    const lead = withIcon(ic, cls === "entry" ? 17 : 16);
+    lead.className = cls === "entry" ? "entry-ic" : "h-icon";
+    node.append(lead, main, chev);
+    node.addEventListener("click", go);
+    return node;
+  };
+  const searchBox = (inputNode: HTMLElement) => {
+    const wrap = make("div", "search");
+    const ic = withIcon("search");
+    wrap.append(inputNode, ic);
+    return wrap;
+  };
 
   type Field = "email" | "token";
   type Tell = (message: string, kind: "error" | "ok", field: Field) => void;
@@ -320,7 +472,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   }
 
   function loginView(): void {
-    if (opts.loginV2 === true) return loginViewV2();
+    if (opts.loginV2 === true && !ux) return loginViewV2(); // uxFixes drawer look wins over loginV2
     const email = input("Email") as HTMLInputElement;
     email.type = "email";
     email.setAttribute("autocomplete", "email");
@@ -328,17 +480,21 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     if (remembered) email.value = remembered;
     const token = input("Token dari email") as HTMLInputElement;
     token.setAttribute("autocomplete", "one-time-code");
-    const send = button("Kirim token");
-    send.type = "button";
+    const send = ux ? quietButton("Kirim token") : button("Kirim token");
+    (send as HTMLButtonElement).type = "button";
     const go = button("Masuk");
     go.type = "submit";
-    const { sendLink, verify } = loginActions(email, token, [send, go], (message) => say(message));
+    const { sendLink, verify } = loginActions(email, token, [send, go], (message, kind, name) =>
+      say(message, kind === "ok", name === "email" ? email : token));
     send.addEventListener("click", sendLink);
     // Enter in the form: no token typed yet means "send me a token".
+    const intro = el("p", "Pakai email kerja kamu. Kami kirim token ke email itu, lalu tempel di sini.");
+    if (ux) intro.className = "auth-sub";
     show(
       heading("Masuk"),
-      el("p", "Pakai email kerja kamu. Kami kirim token ke email itu, lalu tempel di sini."),
-      form(() => (token.value.trim() ? verify() : sendLink()), email, send, token, go),
+      ...(ux ? [make("p", "auth-title", "Masuk dengan email")] : []),
+      intro,
+      form(() => (token.value.trim() ? verify() : sendLink()), ...field(email), send, ...field(token), go),
     );
   }
 
@@ -484,6 +640,29 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   function homeView(): void {
     const report = button("Lapor masalah");
     report.addEventListener("click", () => reportView());
+    if (ux) {
+      const q = input("Cari jawaban, misalnya reset password") as HTMLInputElement;
+      q.type = "search";
+      q.setAttribute("autocomplete", "off");
+      const name = store.getItem(EMAIL_KEY);
+      const out = linkTo("Keluar", () => logout());
+      out.className = "link who-out";
+      const who = make("p", "who", name ? "Masuk sebagai " : "");
+      if (name) who.append(make("strong", "", name));
+      who.append(out);
+      report.className = "primary home-cta";
+      const sub = make("p", "home-sub", "Cari solusi cepat dulu, atau langsung hubungi tim kami.");
+      const hi = make("p", "home-hi", "Ada yang bisa kami bantu?");
+      const entries = make("div", "home-entries");
+      entries.append(
+        card("entry", "book", "Cari bantuan", "Panduan dan jawaban untuk masalah umum", () => void helpView()),
+        card("entry", "ticket", "Tiket saya", "Lihat status laporan kamu", () => void ticketsView()),
+      );
+      const home = make("div", "home");
+      home.append(hi, sub, form(async () => helpView(q.value.trim()), searchBox(q)), report, entries,
+        who);
+      return show(heading("Bantuan"), home);
+    }
     const list = quietButton("Tiket saya");
     list.addEventListener("click", () => ticketsView());
     const help = quietButton("Bantuan");
@@ -502,19 +681,22 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   }
 
   function reportView(): void {
-    const summary = input("Ringkasan masalah");
-    const outcome = input("Hasil yang diharapkan", true);
+    const summary = input("Ringkasan masalah", false, true);
+    const outcome = input("Hasil yang diharapkan", true, true);
+    const legend = el("p", "* wajib diisi");
+    legend.className = "hint";
     const file = el("input") as HTMLInputElement;
     file.type = "file";
     file.accept = "image/*,.pdf,.txt,.csv";
-    file.style.cssText =
+    if (!ux) file.style.cssText =
       `display:block;margin:6px 0;color:${T.colors.inkSecondary};` +
       `font:${T.typography.size.sm}px/${T.typography.lineHeight.normal} ${T.typography.fontFamily};`;
     file.setAttribute("aria-label", "Lampiran (opsional)");
     const submit = button("Kirim tiket");
     submit.type = "submit";
     const send = act([submit], async () => {
-      if (!summary.value.trim()) return say("Isi ringkasan masalah.");
+      if (!summary.value.trim()) return say("Isi ringkasan masalah.", false, summary);
+      if (ux && !outcome.value.trim()) return say("Isi hasil yang diharapkan.", false, outcome);
       const chosen = file.files?.[0];
       if (chosen && (chosen.size > MAX_FILE_BYTES || (chosen.type && !FILE_TYPE.test(chosen.type)))) {
         return say("Lampiran harus gambar, PDF, TXT atau CSV, maksimal 10 MB.");
@@ -530,25 +712,47 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
           },
         });
         if (dead) return;
-        if (chosen && created.data?.id) {
+        const id = created.data?.id;
+        let message = "Tiket terkirim.", ok = true;
+        if (chosen && id) {
           try {
-            await upload(created.data.id, chosen);
-            say(`Tiket terkirim (#${created.data.id.slice(0, 8)}) dengan lampiran.`);
+            await upload(id, chosen);
+            message = `Tiket terkirim (#${id.slice(0, 8)}) dengan lampiran.`;
           } catch {
-            say(`Tiket terkirim (#${created.data.id.slice(0, 8)}), tapi lampiran gagal diunggah.`);
+            message = `Tiket terkirim (#${id.slice(0, 8)}), tapi lampiran gagal diunggah.`;
+            ok = false;
           }
-        } else {
-          say("Tiket terkirim.");
         }
+        if (ux) doneView(id);
+        say(message, ok);
+        if (ux && ok) note.className = "sr"; // the done view already shows the result; keep it for screen readers
         summary.value = "";
         outcome.value = "";
         file.value = "";
       } catch (error) { handleError(error); }
     });
+    const fields = [...(ux ? [legend] : []), ...field(summary), ...field(outcome), ...(ux ? field(file) : [el("label", "Lampiran (opsional)"), file]), submit];
+    if (ux) {
+      chrome = { back: true, center: true };
+      const inner = make("div", "form-center-inner");
+      inner.append(form(send, ...fields), linkTo("Lihat tiket saya", () => void ticketsView()));
+      return show(heading("Lapor masalah"), inner);
+    }
+    show(heading("Lapor masalah"), form(send, ...fields), backToHome());
+  }
+
+  // uxFixes: success screen (drawer "Laporan diterima" + ticket number).
+  function doneView(id?: string): void {
+    chrome = { back: true };
+    const again = button("Lapor masalah lain");
+    again.addEventListener("click", () => reportView());
     show(
-      heading("Lapor masalah"),
-      form(send, summary, outcome, el("label", "Lampiran (opsional)"), file, submit),
-      backToHome(),
+      heading("Laporan terkirim"),
+      make("p", "muted", "Laporan diterima."),
+      make("p", "big", id ? `#${id.slice(0, 8)}` : ""),
+      make("p", "muted", "Tim akan membalas lewat email yang kamu berikan. Simpan nomor ini."),
+      again,
+      linkTo("Lihat tiket saya", () => void ticketsView()),
     );
   }
 
@@ -559,6 +763,22 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     try {
       const res = await api<TicketRow[]>("/tickets");
       if (v !== view || dead) return;
+      if (ux) {
+        const fresh = button("Lapor masalah baru");
+        fresh.addEventListener("click", () => reportView());
+        const rows = make("div", "list");
+        if ((res.data ?? []).length === 0) rows.appendChild(make("p", "muted", "Belum ada tiket."));
+        for (const ticket of res.data ?? []) {
+          const top = make("div", "ticket-top");
+          const state = drawer.stateLabels[ticket.state] ? ticket.state : "closed";
+          top.append(make("span", "num", `#${ticket.id.slice(0, 8)}`), make("span", `badge b-${state}`, drawer.stateLabels[ticket.state] ?? ticket.state));
+          const row = make("article", "ticket");
+          row.append(top, make("p", "ticket-sum", ticket.summary));
+          rows.appendChild(row);
+        }
+        chrome = { back: true };
+        return show(heading("Tiket saya"), fresh, rows);
+      }
       if ((res.data ?? []).length === 0) list.appendChild(el("li", "Belum ada tiket."));
       for (const ticket of res.data ?? []) {
         list.appendChild(el("li", `${ticket.summary} (${STATES[ticket.state] ?? ticket.state})`));
@@ -569,24 +789,67 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
       if (error instanceof ApiError && error.status === 401) return loginView();
       const retry = button("Coba lagi");
       retry.addEventListener("click", () => void ticketsView());
-      show(heading("Tiket saya"), el("p", messageOf(error)), retry, back);
+      chrome = { back: true };
+      const text = el("p", messageOf(error));
+      if (ux) text.className = "msg";
+      show(heading("Tiket saya"), text, retry, ...(ux ? [] : [back]));
     }
   }
 
-  async function helpView(): Promise<void> {
-    const search = input("Cari bantuan");
-    const list = el("ul");
+  // Article text: blank-line separated paragraphs, "1." / "-" lists (same rules as the drawer, minus inline markup).
+  function articleBody(text: string): HTMLElement {
+    const out = make("div", "h-body");
+    let list: HTMLElement | null = null;
+    for (const raw of text.split(/\r?\n/)) {
+      const item = /^\s*(\d+\.|[-•])\s+(.*)$/.exec(raw);
+      if (item) {
+        const kind = /\d/.test(item[1] ?? "") ? "ol" : "ul";
+        if (!list || list.tagName.toLowerCase() !== kind) { list = make(kind); out.appendChild(list); }
+        list.appendChild(make("li", "", item[2]));
+      } else if (raw.trim()) { list = null; out.appendChild(make("p", "", raw.trim())); } else list = null;
+    }
+    return out;
+  }
+
+  function articleView(article: HelpArticle, search: string): void {
+    chrome = { back: true, reading: true };
+    const toList = make("button", "link back");
+    toList.append(withIcon("back", 14), make("span", "", "Semua bantuan"));
+    toList.addEventListener("click", () => void helpView(search));
+    const cta = make("div", "h-cta", "");
+    const report = button("Lapor masalah");
+    report.addEventListener("click", () => reportView());
+    cta.append(make("p", "", "Belum ketemu jawabannya?"), report);
+    show(
+      heading("Cari bantuan"),
+      toList,
+      make("h3", "h-title-big", article.title),
+      articleBody(article.body),
+      cta,
+    );
+  }
+
+  async function helpView(initial = ""): Promise<void> {
+    const search = input(ux ? "Cari bantuan…" : "Cari bantuan");
+    if (ux) { search.type = "search"; search.value = initial; }
+    const list = ux ? make("div", "h-list") : el("ul");
     const back = backToHome();
+    const label = make("div", "h-label"); // uxFixes: no popularity data, so a neutral list label
     const load = async () => {
       const v = view;
       list.replaceChildren();
+      label.textContent = search.value.trim() ? "Hasil pencarian" : "Artikel";
       try {
         const query = search.value.trim() ? `?search=${encodeURIComponent(search.value.trim())}` : "";
         const res = await api<{ articles: HelpArticle[] }>(`/help/articles${query}`);
         if (v !== view || dead) return;
         const articles = res.data?.articles ?? [];
-        if (articles.length === 0) list.appendChild(el("li", "Belum ada artikel bantuan."));
+        if (articles.length === 0) list.appendChild(ux ? make("p", "h-empty", "Belum ada artikel bantuan.") : el("li", "Belum ada artikel bantuan."));
         for (const article of articles) {
+          if (ux) {
+            list.appendChild(card("h-article", "book", article.title, undefined, () => articleView(article, search.value.trim())));
+            continue;
+          }
           const item = el("li");
           const title = quietButton(article.title);
           const body = el("p", article.body);
@@ -601,9 +864,24 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
         }
       } catch (error) {
         if (v !== view || dead) return;
-        list.appendChild(el("li", messageOf(error)));
+        list.appendChild(ux ? make("p", "msg", messageOf(error)) : el("li", messageOf(error)));
       }
     };
+    if (ux) {
+      const hero = make("div", "help-hero");
+      hero.append(
+        make("p", "hero-t", "Ada yang bisa kami bantu?"),
+        make("p", "", "Cari solusi cepat dulu, kalau belum ketemu, langsung lapor ke tim."),
+        form(load, searchBox(search)),
+      );
+      const cta = make("div", "h-cta");
+      const report = button("Lapor masalah");
+      report.addEventListener("click", () => reportView());
+      cta.append(make("p", "", "Belum ketemu jawabannya?"), report);
+      chrome = { back: true };
+      show(heading("Cari bantuan"), hero, label, list, cta);
+      return load();
+    }
     const find = button("Cari");
     find.addEventListener("click", () => void load());
     show(heading("Bantuan"), search, find, list, back);
@@ -624,28 +902,47 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
 
   function shut() {
     panel.hidden = true;
+    overlay.hidden = true;
     btn.setAttribute("aria-expanded", "false");
-    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("keydown", esc);
     btn.focus();
   }
-  function onKey(event: KeyboardEvent) {
+  // uxFixes: document-level Escape only while open (focus may be on <body> after a click in the panel).
+  function onEsc(event: KeyboardEvent) {
     if (event.key === "Escape") shut();
   }
+  function onKey(event: KeyboardEvent) {
+    if (event.key === "Escape") return ux ? undefined : shut();
+    if (!ux || event.key !== "Tab") return;
+    // Focus trap: Tab / Shift+Tab cycle inside the open panel.
+    const items = Array.from(panel.querySelectorAll<HTMLElement>("button,input,textarea,a[href]"))
+      .filter((n) => !(n as HTMLButtonElement).disabled && !n.hidden);
+    const first = items[0], last = items[items.length - 1];
+    const at = (shadow ?? document).activeElement;
+    if (!first || !last) return;
+    if (event.shiftKey && (at === first || !at || !panel.contains(at))) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && (at === last || !at || !panel.contains(at))) { event.preventDefault(); first.focus(); }
+  }
+  if (ux) panel.addEventListener("keydown", onKey as EventListener); // Tab trap stays on the panel
+  const esc = ux ? onEsc : onKey;
 
   btn.addEventListener("click", async () => {
     panel.hidden = !panel.hidden;
+    overlay.hidden = panel.hidden;
     btn.setAttribute("aria-expanded", String(!panel.hidden));
     if (panel.hidden) {
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", esc);
       return;
     }
-    document.addEventListener("keydown", onKey);
-    close.focus();
+    document.addEventListener("keydown", esc);
+    if (!ux) close.focus();
     await (store.getItem(KEY) ? homeView() : loginView());
   });
   close.addEventListener("click", shut);
-  panel.addEventListener("click", (event) => {
-    if (event.target === panel) shut();
+  backBtn.addEventListener("click", () => homeView());
+  const scrim = ux ? overlay : panel; // uxFixes: a click on the backdrop closes the sheet
+  scrim.addEventListener("click", (event) => {
+    if (event.target === scrim) shut();
   });
 
   const handle = {
@@ -654,7 +951,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
       dead = true;
       view++;
       for (const ctl of pending) ctl.abort();
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", esc);
       store.removeItem(KEY);
       store.removeItem(EMAIL_KEY);
       root.remove();

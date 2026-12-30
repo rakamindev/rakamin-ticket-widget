@@ -3,6 +3,12 @@
 All notable changes to `@rakamin-eng/widget` are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- With `uxFixes: true` the widget now uses the server-hosted drawer's look (measured from its CSS, spec in `artifacts/T-16/DRAWER-SPEC.md` of the rakamin-ticket repo): full-height right sheet `min(440px,100%)` with a backdrop (click closes), 780 px reading sheet for help articles, header with back/title/close, home with greeting, search, primary CTA and entry cards, help list and article view, labelled report form, drawer ticket cards with state badges, a "Laporan diterima" success screen, and the drawer palette (paper `#f7f4ee`, pine `#0f4c48`, Nunito Sans stack; the host page loads the font). Touch targets stay 44 px through a hit area, inputs stay 16 px. Drawer-only features (assistant chat, conversation replies, reopen/CSAT, unread badge, ticket detail, help categories, article feedback) are not part of this widget. Flag off is unchanged. When `uxFixes` is on, `loginV2` is ignored (the drawer look has its own sign-in).
+- `uxFixes` option (default `false`; off = 0.3.0 behaviour). When `true`: widget mounts in an open Shadow DOM with `all:initial` on the host element (host CSS cannot leak in); focus trap (Tab/Shift+Tab), Escape handled on the panel, focus returns to the launcher, initial focus on the view heading; errors use a persistent `role="alert"` node (status stays `aria-live="polite"`) and submit buttons show "Memproses..." while busy; inputs are 16 px and buttons/close/launcher at least 44x44 px; visible `:focus-visible` ring; dialog uses `aria-labelledby` (the view heading) instead of a static `aria-label`; specific texts for `email_not_registered`, `origin_not_allowed`, `service_unavailable`; "Hasil yang diharapkan" is required before submitting a ticket; legacy 0.2.1 `localStorage` keys `rkm-ticket-session` / `rkm-ticket-email` are removed on init (skipped when the host passes `localStorage` as `storage`).
+
 ## [0.3.0] - 2026-12-29
 
 Rolls up the never-published 0.2.2 (#1) and the audit hardening (#2). Last published version: 0.2.1.

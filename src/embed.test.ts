@@ -7,7 +7,8 @@ import { createTicketWidget } from "./embed";
 // is a cross-repo reference only. A tiny fake DOM tests the bundle without a
 // browser; layout/pixel fidelity stays a manual staging check.
 
-type Listener = (event: { target: FakeEl; key?: string }) => void | Promise<void>;
+type Ev = { target: FakeEl; key?: string; shiftKey?: boolean; preventDefault?: () => void };
+type Listener = (event: Ev) => void | Promise<void>;
 
 class FakeEl {
   tagName: string;
@@ -17,11 +18,17 @@ class FakeEl {
   attrs = new Map<string, string>();
   style = { cssText: "" };
   textContent = "";
+  className = "";
+  innerHTML = "";
   hidden = false;
   type = "";
   placeholder = "";
   value = "";
   files: FileList | null = null;
+  disabled = false;
+  shadowRoot: FakeEl | null = null;
+  static active: FakeEl | null = null;
+  get activeElement() { return FakeEl.active; }
 
   constructor(tag: string) { this.tagName = tag; }
   get id() { return this.getAttribute("id") ?? ""; }
@@ -39,12 +46,19 @@ class FakeEl {
     this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
   }
   focused = 0;
-  focus() { this.focused++; }
+  focus() { FakeEl.active = this; this.focused++; }
+  attachShadow() { this.shadowRoot = new FakeEl("#shadow"); return this.shadowRoot; }
+  contains(n: FakeEl | null) { return !!n && this.all().includes(n); }
+  querySelectorAll(sel: string) {
+    const tags = sel.split(",").map((t) => t.replace(/\[.*\]/, ""));
+    return this.all().filter((n) => n !== this && tags.includes(n.tagName));
+  }
   all(): FakeEl[] { return [this, ...this.children.flatMap((c) => c.all())]; }
 }
 
 class FakeDoc {
   body = new FakeEl("body");
+  get activeElement() { return FakeEl.active; }
   listeners = new Map<string, Listener[]>();
   createElement(tag: string) { return new FakeEl(tag); }
   addEventListener(name: string, listener: Listener) {
@@ -68,12 +82,14 @@ function formOf(el: FakeEl): FakeEl {
 }
 
 function byText(el: FakeEl, text: string): FakeEl {
-  const found = el.all().find((n) => n.tagName === "button" && n.textContent === text);
+  // uxFixes cards hold the title in a child <b>/<span>, so match the card by its title too.
+  const found = el.all().find((n) => n.tagName === "button" && (n.textContent === text ||
+    n.all().some((c) => c !== n && (c.tagName === "b" || c.tagName === "span") && c.textContent === text)));
   if (!found) throw new Error(`no button "${text}"`);
   return found;
 }
 
-async function fire(el: FakeEl, name: string, event: { key?: string } = {}) {
+async function fire(el: FakeEl, name: string, event: Partial<Ev> = {}) {
   for (const listener of el.listeners.get(name) ?? []) await listener({ target: el, ...event });
 }
 
@@ -322,6 +338,373 @@ describe("theme option", () => {
   });
 });
 
+describe("uxFixes (T-16)", () => {
+  const ok = async () => json([]);
+  const mk = (uxFixes: boolean, fetcher: typeof fetch = ok, seed: Record<string, string> = {}, extra: Record<string, unknown> = {}) => {
+    FakeEl.active = null;
+    const doc = new FakeDoc();
+    vi.stubGlobal("document", doc);
+    const { items, storage } = mkStore(seed);
+    const widget = createTicketWidget({ apiBase: "https://api.example", productId: "p1", fetch: fetcher, storage, uxFixes, ...extra });
+    const root = childOf(doc.body, 0);
+    const scope = root.shadowRoot ?? root;
+    const launcher = scope.all().find((n) => n.tagName === "button")!;
+    const panel = scope.all().find((n) => n.getAttribute("role") === "dialog")!;
+    return { doc, items, widget, root, scope, launcher, panel };
+  };
+  const sheetCss = (scope: FakeEl) => scope.all().filter((n) => n.tagName === "style").map((n) => n.textContent).join("");
+  const texts = (el: FakeEl) => el.all().map((n) => n.textContent).join(" ");
+  const loggedIn = { "rkm-ticket-session": "s" };
+
+  it("W-10 mounts in an open shadow root; off keeps light DOM", () => {
+    const on = mk(true);
+    expect(on.root.shadowRoot).not.toBeNull();
+    expect(on.root.children).toHaveLength(0);
+    expect(on.root.style.cssText).toContain("all:initial");
+    expect(on.scope.all().some((n) => n.tagName === "style" && n.textContent.includes(":focus-visible"))).toBe(true);
+    on.widget.destroy();
+    expect(on.doc.body.children).toHaveLength(0);
+    const off = mk(false);
+    expect(off.root.shadowRoot).toBeNull();
+    expect(off.root.children).toHaveLength(2);
+    expect(off.scope.all().some((n) => n.tagName === "style")).toBe(false);
+  });
+
+  it("W-A2 traps Tab, closes on Escape, returns focus, focuses the heading first", async () => {
+    const { panel, launcher, doc } = mk(true, ok, loggedIn);
+    await fire(launcher, "click");
+    expect(FakeEl.active?.tagName).toBe("h2");
+    expect(doc.listeners.get("keydown") ?? []).toHaveLength(1); // Escape only, while open
+    const items = panel.querySelectorAll("button,input,textarea,a[href]").filter((n) => !n.hidden); // back button is hidden on home
+    const first = items[0]!, last = items[items.length - 1]!;
+    let prevented = 0;
+    const preventDefault = () => { prevented++; };
+    last.focus();
+    await fire(panel, "keydown", { key: "Tab", preventDefault });
+    expect(FakeEl.active).toBe(first);
+    await fire(panel, "keydown", { key: "Tab", shiftKey: true, preventDefault });
+    expect(FakeEl.active).toBe(last);
+    expect(prevented).toBe(2);
+    await fire(panel, "keydown", { key: "Escape" }); // the panel itself ignores Escape
+    expect(panel.hidden).toBe(false);
+    for (const l of doc.listeners.get("keydown") ?? []) await l({ target: panel, key: "Escape" });
+    expect(panel.hidden).toBe(true);
+    expect(FakeEl.active).toBe(launcher);
+    expect(doc.listeners.get("keydown") ?? []).toHaveLength(0); // removed on close
+  });
+
+  it("N2 Escape closes even when focus is on body; listener removed on destroy", async () => {
+    const { panel, launcher, doc, widget } = mk(true, ok, loggedIn);
+    await fire(launcher, "click");
+    FakeEl.active = doc.body; // click on non-focusable panel text
+    for (const l of doc.listeners.get("keydown") ?? []) await l({ target: doc.body, key: "Escape" });
+    expect(panel.hidden).toBe(true);
+    await fire(launcher, "click");
+    expect(doc.listeners.get("keydown") ?? []).toHaveLength(1);
+    widget.destroy();
+    expect(doc.listeners.get("keydown") ?? []).toHaveLength(0);
+  });
+
+  it("W-A2 off: document-global Escape, close button focused", async () => {
+    const { panel, launcher, doc } = mk(false, ok, loggedIn);
+    await fire(launcher, "click");
+    expect(FakeEl.active?.getAttribute("aria-label")).toBe("Tutup");
+    for (const l of doc.listeners.get("keydown") ?? []) l({ target: panel, key: "Escape" });
+    expect(panel.hidden).toBe(true);
+  });
+
+  it("W-A4 errors use a persistent role=alert node; status stays polite; busy shows loading text", async () => {
+    let release = () => {};
+    const slow: typeof fetch = async (_i, init) => {
+      if (init?.method === "POST") await new Promise<void>((r) => { release = r; });
+      return json({ id: "t1" }, 201);
+    };
+    const { panel, launcher } = mk(true, slow, loggedIn);
+    await fire(launcher, "click");
+    const alertNode = panel.all().find((n) => n.getAttribute("role") === "alert")!;
+    const note = panel.all().find((n) => n.getAttribute("aria-live") === "polite")!;
+    await fire(byText(panel, "Lapor masalah"), "click");
+    expect(panel.all()).toContain(alertNode); // not removed on show()
+    await fire(formOf(panel), "submit");
+    expect(alertNode.textContent).toBe("Isi ringkasan masalah.");
+    expect(alertNode.className).toBe("msg"); // error styling (drawer ink #8a3a27), not the muted note
+    expect(note.className).toBe("msg ok");
+    expect(note.textContent).toBe("");
+    // N1: offending field is invalid, described by the alert, and focused
+    const summaryField = panel.all().find((n) => n.tagName === "input")!;
+    expect(summaryField.getAttribute("aria-invalid")).toBe("true");
+    expect(summaryField.getAttribute("aria-describedby")).toBe(alertNode.id);
+    expect(FakeEl.active).toBe(summaryField);
+    await fire(summaryField, "input");
+    expect(summaryField.getAttribute("aria-invalid")).toBeNull();
+    expect(summaryField.getAttribute("aria-describedby")).toBeNull();
+    const fields = panel.all().filter((n) => n.tagName === "input" || n.tagName === "textarea");
+    fields[0]!.value = "x"; fields[1]!.value = "y";
+    const sending = fire(formOf(panel), "submit");
+    expect(byText(panel, "Memproses\u2026").disabled).toBe(true);
+    release();
+    await sending;
+    expect(texts(panel)).toContain("Laporan diterima."); // uxFixes: drawer done view replaces the form
+    expect(note.textContent).toBe("Tiket terkirim.");
+    expect(alertNode.textContent).toBe("");
+  });
+
+  it("W-A4 off: no alert node, no loading text", async () => {
+    const { panel, launcher } = mk(false, ok, loggedIn);
+    await fire(launcher, "click");
+    await fire(byText(panel, "Lapor masalah"), "click");
+    await fire(formOf(panel), "submit");
+    expect(panel.all().some((n) => n.getAttribute("role") === "alert")).toBe(false);
+    expect(texts(panel)).toContain("Isi ringkasan masalah.");
+  });
+
+  it("W-A6/W-A7 16 px inputs and 44 px targets; off keeps 14 px and 34 px", async () => {
+    const css = (ux: boolean) => {
+      const { root, scope } = mk(ux);
+      return scope.all().concat(root).map((n) => n.style.cssText + n.textContent).join("\n");
+    };
+    const on = css(true);
+    expect(on).toContain("min-height:44px"); // launcher, buttons, fields
+    expect(on).toContain("width:44px;height:44px"); // 32 px close/back keep a 44 px hit area
+    const off = css(false);
+    expect(off).not.toContain("44px");
+    expect(off).toContain("width:34px;height:34px");
+    for (const ux of [true, false]) {
+      const { panel, launcher, scope } = mk(ux);
+      await fire(launcher, "click");
+      const email = panel.all().find((n) => n.tagName === "input")!;
+      if (ux) expect(sheetCss(scope)).toContain("font:400 16px/1.5");
+      else expect(email.style.cssText).toContain("font:14px");
+    }
+  });
+
+  it("W-A9 aria-labelledby points at the view heading; off keeps the static label", async () => {
+    const on = mk(true);
+    await fire(on.launcher, "click");
+    const id = on.panel.getAttribute("aria-labelledby");
+    expect(id).toBeTruthy();
+    expect(on.panel.getAttribute("aria-label")).toBeNull();
+    // N3: accessible name = hidden brand + heading, so "Rakamin Ticket" is kept
+    const [brandId, titleId] = id!.split(" ");
+    expect(on.panel.all().find((n) => n.id === brandId)?.textContent).toBe("Rakamin Ticket");
+    expect(on.panel.all().find((n) => n.tagName === "h2")?.id).toBe(titleId);
+    expect(on.panel.all().some((n) => n.tagName === "h3")).toBe(false);
+    expect(sheetCss(on.scope)).toContain("font-weight:600;font-size:17px;");
+    const off = mk(false);
+    expect(off.panel.getAttribute("aria-label")).toBe("Rakamin Ticket");
+    expect(off.panel.getAttribute("aria-labelledby")).toBeNull();
+    await fire(off.launcher, "click");
+    expect(off.panel.all().some((n) => n.tagName === "h3")).toBe(true);
+    expect(off.panel.all().some((n) => n.id === "rkm-ticket-brand")).toBe(false);
+  });
+
+  it("N4/m2 required fields are marked; file input is a 44 px target; off has none of it", async () => {
+    for (const ux of [true, false]) {
+      const { panel, launcher, scope } = mk(ux, ok, loggedIn);
+      await fire(launcher, "click");
+      await fire(byText(panel, "Lapor masalah"), "click");
+      const fields = panel.all().filter((n) => n.tagName === "input" || n.tagName === "textarea");
+      const file = fields.find((n) => n.type === "file")!;
+      for (const f of fields.filter((n) => n.type !== "file")) {
+        expect(f.getAttribute("aria-required")).toBe(ux ? "true" : null);
+        expect(f.placeholder.endsWith(" *")).toBe(ux);
+        expect(f.getAttribute("aria-label")!.endsWith("*")).toBe(false);
+      }
+      expect(texts(panel).includes("* wajib diisi")).toBe(ux);
+      if (ux) expect(sheetCss(scope)).toContain("input,textarea{display:block;width:100%;min-height:44px");
+    }
+  });
+
+  it("issue 8a: specific texts for three server codes only with uxFixes", async () => {
+    const cases: [string, number, string][] = [
+      ["email_not_registered", 404, "belum terdaftar"],
+      ["origin_not_allowed", 403, "belum diizinkan"],
+      ["service_unavailable", 503, "tidak tersedia"],
+    ];
+    for (const [error, status, text] of cases) {
+      for (const ux of [true, false]) {
+        const { panel, launcher } = mk(ux, async () => json({ error }, status));
+        await fire(launcher, "click");
+        panel.all().find((n) => n.tagName === "input")!.value = "a@b.co";
+        await fire(byText(panel, "Kirim token"), "click");
+        const out = texts(panel);
+        if (ux) expect(out).toContain(text);
+        else { expect(out).toContain("Terjadi kesalahan. Coba lagi."); expect(out).not.toContain(text); }
+      }
+    }
+  });
+
+  it("issue 8b: empty desiredOutcome is blocked client-side only with uxFixes", async () => {
+    for (const ux of [true, false]) {
+      let posts = 0;
+      const { panel, launcher } = mk(ux, async (_i, init) => {
+        if (init?.method === "POST") { posts++; return json({ id: "t1" }, 201); }
+        return json([]);
+      }, loggedIn);
+      await fire(launcher, "click");
+      await fire(byText(panel, "Lapor masalah"), "click");
+      panel.all().find((n) => n.tagName === "input")!.value = "ringkas";
+      await fire(formOf(panel), "submit");
+      expect(posts).toBe(ux ? 0 : 1);
+      if (ux) expect(texts(panel)).toContain("Isi hasil yang diharapkan.");
+    }
+  });
+
+  it("issue 8c: legacy localStorage keys removed on init only with uxFixes", () => {
+    for (const ux of [true, false]) {
+      const legacy = mkStore({ "rkm-ticket-session": "old", "rkm-ticket-email": "a@b.co" });
+      vi.stubGlobal("localStorage", legacy.storage);
+      mk(ux);
+      expect(legacy.items.size).toBe(ux ? 0 : 2);
+    }
+    vi.unstubAllGlobals();
+    // A throwing localStorage must not break init.
+    vi.stubGlobal("localStorage", { removeItem: () => { throw new Error("x"); } });
+    expect(() => mk(true)).not.toThrow();
+    vi.unstubAllGlobals();
+  });
+
+  describe("uxFixes drawer layout (T-16)", () => {
+    const api: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("/help/articles")) return json({ articles: [{ title: "Reset password", body: "Buka menu lupa password.\n1. Klik lupa\n2. Cek email" }] });
+      if (url.endsWith("/tickets") && init?.method === "POST") return json({ id: "abcdef123456" }, 201);
+      if (url.endsWith("/tickets")) return json([{ id: "1234567890", summary: "Tidak bisa login", state: "accepted" }]);
+      return json([]);
+    };
+    const open = async (seed: Record<string, string> = loggedIn) => {
+      const m = mk(true, api, seed);
+      await fire(m.launcher, "click");
+      return m;
+    };
+    const overlayOf = (m: ReturnType<typeof mk>) => m.panel.parent!;
+
+    it("full-height right sheet min(440px,100%) with backdrop; 780 px reading mode is in the stylesheet", async () => {
+      const m = mk(true, api, loggedIn);
+      const css = sheetCss(m.scope);
+      expect(overlayOf(m).className).toBe("overlay");
+      expect(overlayOf(m).hidden).toBe(true);
+      expect(css).toContain(".overlay{position:fixed;inset:0;");
+      expect(css).toContain("justify-content:flex-end;background:rgba(0, 0, 0, 0.38)");
+      expect(css).toContain(".sheet{position:relative;width:min(440px,100%);height:100%;background:#f7f4ee");
+      expect(css).toContain("border-radius:12px 0 0 12px");
+      expect(css).toContain(".sheet.reading{width:min(780px,100%)}");
+      expect(css).toContain("@media(max-width:520px){.sheet,.sheet.reading{width:100%}}");
+      await fire(m.launcher, "click");
+      expect(overlayOf(m).hidden).toBe(false);
+      await fire(overlayOf(m), "click", { target: overlayOf(m) } as never); // backdrop click closes
+      expect(overlayOf(m).hidden).toBe(true);
+      expect(m.panel.hidden).toBe(true);
+    });
+
+    it("measured drawer tokens: header, fields, buttons, entries, ticket cards", async () => {
+      const css = sheetCss((await open()).scope);
+      for (const rule of [
+        ".head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #e5dfd4;background:#f7f4ee}",
+        ".head h2{margin:0;font-family:'Nunito Sans', 'Nunito-Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;font-weight:600;font-size:17px;",
+        "padding:10px 12px;border:1px solid #8a8378;border-radius:8px",
+        "padding:11px 14px;border:0;border-radius:8px;background:#0f4c48;color:#ffffff;font:500 14px/1.2",
+        ".home-hi{margin:0 0 6px;font-family:'Nunito Sans', 'Nunito-Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;font-weight:600;font-size:22px;",
+        "gap:11px;width:100%;padding:12px;border:1px solid #e5dfd4;border-radius:12px",
+        ".entry-ic,.h-icon{display:grid;place-items:center;flex:0 0 auto;width:34px;height:34px;border-radius:8px;background:#e5f1ef",
+        ".ticket{padding:20px;margin-bottom:8px;border:1px solid #e5dfd4;border-radius:12px",
+        ".b-accepted{background:#e7eef7;color:#3f6b9e}",
+        "color:#8a3a27;white-space:pre-wrap",
+        "outline:2px solid #0f4c48;outline-offset:2px",
+      ]) expect(css).toContain(rule);
+    });
+
+    it("home: drawer greeting, search, primary CTA and entry cards with the 44 px floor kept", async () => {
+      const { panel, scope } = await open({ ...loggedIn, "rkm-ticket-email": "qa@example.test" });
+      const out = texts(panel);
+      for (const s of ["Bantuan", "Ada yang bisa kami bantu?", "Cari bantuan", "Tiket saya", "Masuk sebagai", "qa@example.test"]) expect(out).toContain(s);
+      expect(byText(panel, "Lapor masalah").className).toBe("primary home-cta");
+      expect(panel.all().find((n) => n.className === "entry")).toBeDefined();
+      expect(sheetCss(scope)).toContain(".primary::after,.secondary::after,.link::after,.back::after,.who-out::after{content:'';position:absolute;top:50%;left:50%;width:max(100%,44px);height:max(100%,44px)");
+    });
+
+    it("help list -> article switches to the 780 px reading sheet and back", async () => {
+      const { panel } = await open();
+      await fire(byText(panel, "Cari bantuan"), "click");
+      await new Promise((r) => setTimeout(r));
+      expect(panel.className).toBe("sheet");
+      await fire(byText(panel, "Reset password"), "click");
+      expect(panel.className).toBe("sheet reading");
+      expect(texts(panel)).toContain("Klik lupa");
+      expect(panel.all().filter((n) => n.tagName === "li")).toHaveLength(2);
+      await fire(byText(panel, "Semua bantuan"), "click");
+      await new Promise((r) => setTimeout(r));
+      expect(panel.className).toBe("sheet");
+    });
+
+    it("report form is centred with labels; success shows the drawer done view with the ticket number", async () => {
+      const { panel } = await open();
+      await fire(byText(panel, "Lapor masalah"), "click");
+      expect(panel.all().filter((n) => n.tagName === "label").map((n) => n.textContent)).toContain("Ringkasan masalah *");
+      const [summary, outcome] = panel.all().filter((n) => n.tagName === "input" || n.tagName === "textarea");
+      summary!.value = "Tidak bisa login";
+      outcome!.value = "Bisa login";
+      await fire(formOf(panel), "submit");
+      const out = texts(panel);
+      expect(out).toContain("Laporan diterima.");
+      expect(out).toContain("#abcdef12");
+      expect(panel.all().find((n) => n.getAttribute("aria-live") === "polite")?.textContent).toBe("Tiket terkirim.");
+    });
+
+    it("ticket list renders drawer cards with state badges; flag off keeps the plain list", async () => {
+      const { panel } = await open();
+      await fire(byText(panel, "Tiket saya"), "click");
+      await new Promise((r) => setTimeout(r));
+      expect(panel.all().find((n) => n.className === "ticket")).toBeDefined();
+      expect(panel.all().find((n) => n.className === "badge b-accepted")?.textContent).toBe("Diproses");
+      expect(texts(panel)).toContain("#12345678");
+      const off = mk(false, api, loggedIn);
+      await fire(off.launcher, "click");
+      await fire(byText(off.panel, "Tiket saya"), "click");
+      expect(off.panel.all().some((n) => n.className === "ticket")).toBe(false);
+      expect(off.panel.className).toBe("");
+      expect(off.scope.all().some((n) => n.tagName === "style")).toBe(false);
+    });
+
+    it("round 2: no invented meta, neutral list label, no duplicate home note", async () => {
+      const { panel } = await open();
+      expect(texts(panel)).not.toContain("Laporan dan balasan tim tersimpan");
+      await fire(byText(panel, "Cari bantuan"), "click");
+      await new Promise((r) => setTimeout(r));
+      expect(texts(panel)).not.toContain("menit baca");
+      expect(panel.all().find((n) => n.className === "h-label")?.textContent).toBe("Artikel");
+      expect(texts(panel)).not.toContain("populer");
+      const q = panel.all().find((n) => n.tagName === "input")!;
+      q.value = "reset";
+      await fire(formOf(panel), "submit");
+      await new Promise((r) => setTimeout(r));
+      expect(panel.all().find((n) => n.className === "h-label")?.textContent).toBe("Hasil pencarian");
+      await fire(byText(panel, "Reset password"), "click");
+      expect(texts(panel)).not.toContain("menit baca");
+    });
+
+    it("round 2: invalid field keeps the error border while focused; user-action chips are distinct; file control is styled", async () => {
+      const css = sheetCss((await open()).scope);
+      const focusedInvalid = css.indexOf("input[aria-invalid=true]:focus-visible");
+      expect(focusedInvalid).toBeGreaterThan(css.indexOf("input:focus-visible,textarea:focus-visible{border-color:transparent}")); // later rule wins
+      expect(css).toContain("border-color:#8a3a27;outline-color:#8a3a27");
+      expect(css).toContain(".b-needs_info{background:#e5f1ef;color:#0f4c48}.b-completed{background:#0f4c48;color:#ffffff}");
+      const pairs = [...css.matchAll(/\.b-(\w+)\{background:(#\w+);color:(#\w+)\}/g)].map((m) => `${m[2]}/${m[3]}`);
+      expect(new Set(pairs).size).toBeGreaterThanOrEqual(5); // new, accepted-group, closed, rejected-group, needs_info, completed
+      expect(pairs.filter((p) => p === "#f7eedc/#5e4218")).toHaveLength(1); // needs_info no longer shares "new"
+      expect(css).toContain("input[type=file]::file-selector-button{min-height:calc(44px - 2px)");
+    });
+
+    it("round 2: enterprise theme gets hover, paper and error ink from the theme, not the classic palette", async () => {
+      const m = mk(true, api, loggedIn, { theme: "enterprise" });
+      const css = sheetCss(m.scope);
+      expect(css).toContain("#115e59"); // accentDark
+      expect(css).toContain("#f8fafc"); // paper
+      for (const classic of ["#0a3a37", "#b7d8d3", "#f7f4ee", "#efe9df"]) expect(css).not.toContain(classic);
+    });
+  });
+});
+
 describe("loginV2 sign-in form", () => {
   const open = async (extra: Record<string, unknown>, doFetch: typeof fetch = async () => json({}), seed: Record<string, string> = {}) => {
     const doc = new FakeDoc();
@@ -478,4 +861,24 @@ describe("loginV2 sign-in form", () => {
     expect(panel.all().some((n) => n.getAttribute("aria-label") === "Tutup")).toBe(false);
     expect(panel.parent?.children).toHaveLength(2);
   });
+  it("uxFixes on + loginV2 on: the drawer sign-in wins, no loginV2 styles, no crash, sending still works", async () => {
+    const doc = new FakeDoc();
+    vi.stubGlobal("document", doc);
+    const { storage } = mkStore();
+    const calls: string[] = [];
+    const spy: typeof fetch = async (input) => { calls.push(String(input)); return json({}); };
+    createTicketWidget({ apiBase: "https://api.example", productId: "p1", fetch: spy, storage, uxFixes: true, loginV2: true });
+    const scope = childOf(doc.body, 0).shadowRoot!;
+    await fire(scope.all().find((n) => n.tagName === "button")!, "click");
+    const panel = scope.all().find((n) => n.getAttribute("role") === "dialog")!;
+    expect(panel.all().some((n) => n.className === "rkm-l" || n.className === "rkm-x")).toBe(false);
+    expect(scope.all().filter((n) => n.tagName === "style").every((n) => !n.textContent.includes(".rkm-x"))).toBe(true);
+    expect(panel.all().find((n) => n.tagName === "h2")?.textContent).toBe("Masuk");
+    expect(panel.all().some((n) => n.className === "auth-title")).toBe(true);
+    panel.all().find((n) => n.tagName === "input")!.value = "a@b.co";
+    await fire(byText(panel, "Kirim token"), "click");
+    expect(calls).toEqual(["https://api.example/auth/request-link"]);
+    expect(panel.all().find((n) => n.getAttribute("aria-live") === "polite")?.textContent).toContain("Token dikirim");
+  });
 });
+
