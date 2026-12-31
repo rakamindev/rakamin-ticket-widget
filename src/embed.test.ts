@@ -772,6 +772,64 @@ describe("uxFixes (T-16)", () => {
       expect(title(panel)).toBe("Bantuan");
     });
 
+    it("T-31 on: a slow search resolving after Back to home does not re-enter the list in the history", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const slow: typeof fetch = async (input) => {
+        if (String(input).includes("search=")) { await gate; return json({ articles: [{ title: "Hasil cari", body: "x" }] }); }
+        return api(input);
+      };
+      const { panel, launcher } = mk(true, slow, loggedIn, { navV1: true });
+      await fire(launcher, "click");
+      await fire(byText(panel, "Artikel"), "click");
+      await tick();
+      panel.all().find((n) => n.tagName === "input")!.value = "reset";
+      void fire(formOf(panel), "submit"); // search starts, stays pending
+      await tick();
+      await fire(backBtn(panel), "click"); // leave the list before it resolves
+      await tick();
+      expect(title(panel)).toBe("Bantuan");
+      release();
+      await tick();
+      await fire(byText(panel, "Tiket saya"), "click"); // would push the stale list if current was clobbered
+      await tick();
+      await fire(backBtn(panel), "click");
+      await tick();
+      expect(title(panel)).toBe("Bantuan");
+    });
+
+    it("T-31 on: Back from Laporan terkirim goes home and clears the history", async () => {
+      const post: typeof fetch = async (input, init) => (init?.method === "POST" ? json({ id: "t1234567890" }, 201) : api(input));
+      const { panel, launcher } = mk(true, post, loggedIn, { navV1: true });
+      await fire(launcher, "click");
+      await fire(byText(panel, "Artikel"), "click");
+      await tick();
+      await fire(byText(panel, "Lapor masalah"), "click"); // help -> report
+      const fields = panel.all().filter((n) => n.tagName === "input" || n.tagName === "textarea");
+      fields[0]!.value = "x"; fields[1]!.value = "y";
+      await fire(formOf(panel), "submit");
+      await tick();
+      expect(texts(panel)).toContain("Laporan diterima.");
+      await fire(backBtn(panel), "click");
+      await tick();
+      expect(title(panel)).toBe("Bantuan");
+    });
+
+    it("T-31 on: a 401 shows login, which has no Back and is never in the history", async () => {
+      const f: typeof fetch = async (input, init) => (init?.method === "POST" ? json({}, 401) : api(input));
+      const { panel, launcher } = mk(true, f, loggedIn, { navV1: true });
+      await fire(launcher, "click");
+      await fire(byText(panel, "Artikel"), "click");
+      await tick();
+      await fire(byText(panel, "Lapor masalah"), "click");
+      const fields = panel.all().filter((n) => n.tagName === "input" || n.tagName === "textarea");
+      fields[0]!.value = "x"; fields[1]!.value = "y";
+      await fire(formOf(panel), "submit");
+      await tick();
+      expect(texts(panel)).toContain("Masuk dengan email");
+      expect(backBtn(panel).hidden).toBe(true);
+    });
+
     it("T-31 on: Escape still closes the widget", async () => {
       const { panel, doc } = await open(true);
       await fire(byText(panel, "Artikel"), "click");

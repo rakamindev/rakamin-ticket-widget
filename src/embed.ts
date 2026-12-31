@@ -416,6 +416,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   function go(open: () => unknown): void {
     if (nav) {
       if (current) stack.push({ open: current, scroll: panelBody.scrollTop });
+      if (stack.length > 20) stack.shift(); // keep only the last 20 views
       current = open;
     }
     void open();
@@ -501,6 +502,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   }
 
   function loginView(): void {
+    if (nav) { stack.length = 0; current = null; } // auth views are never part of the history
     if (opts.loginV2 === true && !ux) return loginViewV2(); // uxFixes drawer look wins over loginV2
     const email = input("Email") as HTMLInputElement;
     email.type = "email";
@@ -773,6 +775,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
 
   // uxFixes: success screen (drawer "Laporan diterima" + ticket number).
   function doneView(id?: string): void {
+    if (nav) { stack.length = 0; current = null; } // Back from "Laporan terkirim" goes home
     chrome = { back: true };
     const again = button("Lapor masalah lain");
     again.addEventListener("click", () => reportView());
@@ -868,12 +871,12 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     const load = async () => {
       const v = view;
       list.replaceChildren();
-      if (nav) { const q = search.value.trim(); current = () => helpView(q); }
       label.textContent = search.value.trim() ? "Hasil pencarian" : "Artikel";
       try {
         const query = search.value.trim() ? `?search=${encodeURIComponent(search.value.trim())}` : "";
         const res = await api<{ articles: HelpArticle[] }>(`/help/articles${query}`);
         if (v !== view || dead) return;
+        if (nav) { const q = search.value.trim(); current = () => helpView(q); } // only while the list is still the active view
         const articles = res.data?.articles ?? [];
         if (articles.length === 0) list.appendChild(ux ? make("p", "h-empty", "Belum ada artikel bantuan.") : el("li", "Belum ada artikel bantuan."));
         for (const article of articles) {
