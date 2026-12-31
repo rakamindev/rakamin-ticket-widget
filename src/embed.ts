@@ -35,6 +35,14 @@ export type EmbedOptions = {
    * required "Hasil yang diharapkan", and removal of legacy 0.2.1 localStorage keys.
    */
   uxFixes?: boolean;
+  /**
+   * Opt-in navigation v1, default false (off = today's texts and back behaviour). Renames
+   * "Cari bantuan" to "Artikel" (search placeholder "Cari artikel…"). With `uxFixes` also on,
+   * the header back button (and "Semua bantuan") returns to the previous view through a view
+   * history, keeping the Artikel search query and scroll position. Without `uxFixes` there is
+   * no header back button; only the labels change and "Kembali" still goes home.
+   */
+  navV1?: boolean;
 };
 
 type Envelope<T> = { data?: T; error?: string };
@@ -119,6 +127,12 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   const doFetch = opts.fetch ?? window.fetch.bind(window);
   const host = opts.mount ?? document.body;
   const ux = opts.uxFixes === true;
+  const navV1 = opts.navV1 === true;
+  const nav = navV1 && ux; // view history needs the uxFixes chrome
+  const artikel = navV1 ? "Artikel" : "Cari bantuan";
+  // navV1 history: `current` re-opens the shown view, `stack` holds the views left behind (+ scroll).
+  let current: (() => unknown) | null = null;
+  const stack: { open: () => unknown; scroll: number }[] = [];
   const messageOf = (error: unknown) => lookup(error, ux);
   if (ux) {
     // Legacy 0.2.1 keys; skipped when the host itself uses localStorage as the store.
@@ -239,7 +253,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   titleEl.setAttribute("tabindex", "-1");
   const backBtn = make("button", "back-btn");
   backBtn.setAttribute("type", "button");
-  backBtn.setAttribute("aria-label", "Kembali ke Bantuan");
+  backBtn.setAttribute("aria-label", navV1 ? "Kembali" : "Kembali ke Bantuan");
   backBtn.innerHTML = icon("back", 16);
   const brand = el("span", "Rakamin Ticket");
   brand.id = "rkm-ticket-brand";
@@ -398,6 +412,22 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     if (ux) { titleEl.textContent = text; return titleEl; }
     return el("h3", text);
   }
+  // navV1: open a view from the current one, remembering where we were. Off: just open it.
+  function go(open: () => unknown): unknown {
+    if (nav) {
+      if (current) stack.push({ open: current, scroll: panelBody.scrollTop });
+      if (stack.length > 20) stack.shift(); // keep only the last 20 views
+      current = open;
+    }
+    return open();
+  }
+  async function back(): Promise<void> {
+    const prev = stack.pop();
+    if (!prev) return homeView();
+    current = prev.open;
+    await prev.open();
+    panelBody.scrollTop = prev.scroll;
+  }
   function backToHome(): HTMLElement {
     const back = quietButton("Kembali");
     back.addEventListener("click", () => homeView());
@@ -472,6 +502,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   }
 
   function loginView(): void {
+    if (nav) { stack.length = 0; current = null; } // auth views are never part of the history
     if (opts.loginV2 === true && !ux) return loginViewV2(); // uxFixes drawer look wins over loginV2
     const email = input("Email") as HTMLInputElement;
     email.type = "email";
@@ -638,8 +669,9 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   }
 
   function homeView(): void {
+    if (nav) { stack.length = 0; current = null; }
     const report = button("Lapor masalah");
-    report.addEventListener("click", () => reportView());
+    report.addEventListener("click", () => go(reportView));
     if (ux) {
       const q = input("Cari jawaban, misalnya reset password") as HTMLInputElement;
       q.type = "search";
@@ -655,18 +687,18 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
       const hi = make("p", "home-hi", "Ada yang bisa kami bantu?");
       const entries = make("div", "home-entries");
       entries.append(
-        card("entry", "book", "Cari bantuan", "Panduan dan jawaban untuk masalah umum", () => void helpView()),
-        card("entry", "ticket", "Tiket saya", "Lihat status laporan kamu", () => void ticketsView()),
+        card("entry", navV1 ? "doc" : "book", artikel, "Panduan dan jawaban untuk masalah umum", () => go(() => helpView())),
+        card("entry", "ticket", "Tiket saya", "Lihat status laporan kamu", () => go(() => ticketsView())),
       );
       const home = make("div", "home");
-      home.append(hi, sub, form(async () => helpView(q.value.trim()), searchBox(q)), report, entries,
+      home.append(hi, sub, form(async () => { await go(() => helpView(q.value.trim())); }, searchBox(q)), report, entries,
         who);
       return show(heading("Bantuan"), home);
     }
     const list = quietButton("Tiket saya");
-    list.addEventListener("click", () => ticketsView());
+    list.addEventListener("click", () => go(() => ticketsView()));
     const help = quietButton("Bantuan");
-    help.addEventListener("click", () => helpView());
+    help.addEventListener("click", () => go(() => helpView()));
     const out = quietButton("Keluar");
     out.addEventListener("click", () => logout());
     const name = store.getItem(EMAIL_KEY);
@@ -735,7 +767,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     if (ux) {
       chrome = { back: true, center: true };
       const inner = make("div", "form-center-inner");
-      inner.append(form(send, ...fields), linkTo("Lihat tiket saya", () => void ticketsView()));
+      inner.append(form(send, ...fields), linkTo("Lihat tiket saya", () => go(() => ticketsView())));
       return show(heading("Lapor masalah"), inner);
     }
     show(heading("Lapor masalah"), form(send, ...fields), backToHome());
@@ -743,16 +775,17 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
 
   // uxFixes: success screen (drawer "Laporan diterima" + ticket number).
   function doneView(id?: string): void {
+    if (nav) { stack.length = 0; current = null; } // Back from "Laporan terkirim" goes home
     chrome = { back: true };
     const again = button("Lapor masalah lain");
-    again.addEventListener("click", () => reportView());
+    again.addEventListener("click", () => go(reportView));
     show(
       heading("Laporan terkirim"),
       make("p", "muted", "Laporan diterima."),
       make("p", "big", id ? `#${id.slice(0, 8)}` : ""),
       make("p", "muted", "Tim akan membalas lewat email yang kamu berikan. Simpan nomor ini."),
       again,
-      linkTo("Lihat tiket saya", () => void ticketsView()),
+      linkTo("Lihat tiket saya", () => go(() => ticketsView())),
     );
   }
 
@@ -765,7 +798,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
       if (v !== view || dead) return;
       if (ux) {
         const fresh = button("Lapor masalah baru");
-        fresh.addEventListener("click", () => reportView());
+        fresh.addEventListener("click", () => go(reportView));
         const rows = make("div", "list");
         if ((res.data ?? []).length === 0) rows.appendChild(make("p", "muted", "Belum ada tiket."));
         for (const ticket of res.data ?? []) {
@@ -815,14 +848,14 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     chrome = { back: true, reading: true };
     const toList = make("button", "link back");
     toList.append(withIcon("back", 14), make("span", "", "Semua bantuan"));
-    toList.addEventListener("click", () => void helpView(search));
+    toList.addEventListener("click", () => void (nav ? back() : helpView(search)));
     const cta = make("div", "h-cta", "");
     const report = button("Lapor masalah");
-    report.addEventListener("click", () => reportView());
+    report.addEventListener("click", () => go(reportView));
     cta.append(make("p", "", "Belum ketemu jawabannya?"), report);
     show(
-      heading("Cari bantuan"),
-      toList,
+      heading(artikel),
+      ...(nav ? [] : [toList]), // navV1: the header Back is the only Back
       make("h3", "h-title-big", article.title),
       articleBody(article.body),
       cta,
@@ -830,7 +863,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
   }
 
   async function helpView(initial = ""): Promise<void> {
-    const search = input(ux ? "Cari bantuan…" : "Cari bantuan");
+    const search = input(navV1 ? (ux ? "Cari artikel…" : "Cari artikel") : ux ? "Cari bantuan…" : "Cari bantuan");
     if (ux) { search.type = "search"; search.value = initial; }
     const list = ux ? make("div", "h-list") : el("ul");
     const back = backToHome();
@@ -843,11 +876,12 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
         const query = search.value.trim() ? `?search=${encodeURIComponent(search.value.trim())}` : "";
         const res = await api<{ articles: HelpArticle[] }>(`/help/articles${query}`);
         if (v !== view || dead) return;
+        if (nav) { const q = search.value.trim(); current = () => helpView(q); } // only while the list is still the active view
         const articles = res.data?.articles ?? [];
         if (articles.length === 0) list.appendChild(ux ? make("p", "h-empty", "Belum ada artikel bantuan.") : el("li", "Belum ada artikel bantuan."));
         for (const article of articles) {
           if (ux) {
-            list.appendChild(card("h-article", "book", article.title, undefined, () => articleView(article, search.value.trim())));
+            list.appendChild(card("h-article", "book", article.title, undefined, () => go(() => articleView(article, search.value.trim()))));
             continue;
           }
           const item = el("li");
@@ -876,10 +910,10 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
       );
       const cta = make("div", "h-cta");
       const report = button("Lapor masalah");
-      report.addEventListener("click", () => reportView());
+      report.addEventListener("click", () => go(reportView));
       cta.append(make("p", "", "Belum ketemu jawabannya?"), report);
       chrome = { back: true };
-      show(heading("Cari bantuan"), hero, label, list, cta);
+      show(heading(artikel), hero, label, list, cta);
       return load();
     }
     const find = button("Cari");
@@ -939,7 +973,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     await (store.getItem(KEY) ? homeView() : loginView());
   });
   close.addEventListener("click", shut);
-  backBtn.addEventListener("click", () => homeView());
+  backBtn.addEventListener("click", () => void (nav ? back() : homeView()));
   const scrim = ux ? overlay : panel; // uxFixes: a click on the backdrop closes the sheet
   scrim.addEventListener("click", (event) => {
     if (event.target === scrim) shut();
