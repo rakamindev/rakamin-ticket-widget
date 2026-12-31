@@ -815,6 +815,24 @@ describe("uxFixes (T-16)", () => {
       expect(title(panel)).toBe("Bantuan");
     });
 
+    it("T-31 on: done -> Lapor masalah lain -> report -> Back = home (done is never on the stack)", async () => {
+      const post: typeof fetch = async (input, init) => (init?.method === "POST" ? json({ id: "t1234567890" }, 201) : api(input));
+      const { panel, launcher } = mk(true, post, loggedIn, { navV1: true });
+      await fire(launcher, "click");
+      await fire(byText(panel, "Artikel"), "click");
+      await tick();
+      await fire(byText(panel, "Lapor masalah"), "click");
+      const fields = panel.all().filter((n) => n.tagName === "input" || n.tagName === "textarea");
+      fields[0]!.value = "x"; fields[1]!.value = "y";
+      await fire(formOf(panel), "submit");
+      await tick();
+      await fire(byText(panel, "Lapor masalah lain"), "click");
+      expect(texts(panel)).not.toContain("Laporan diterima.");
+      await fire(backBtn(panel), "click");
+      await tick();
+      expect(title(panel)).toBe("Bantuan");
+    });
+
     it("T-31 on: a 401 shows login, which has no Back and is never in the history", async () => {
       const f: typeof fetch = async (input, init) => (init?.method === "POST" ? json({}, 401) : api(input));
       const { panel, launcher } = mk(true, f, loggedIn, { navV1: true });

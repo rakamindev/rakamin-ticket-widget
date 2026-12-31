@@ -413,13 +413,13 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     return el("h3", text);
   }
   // navV1: open a view from the current one, remembering where we were. Off: just open it.
-  function go(open: () => unknown): void {
+  function go(open: () => unknown): unknown {
     if (nav) {
       if (current) stack.push({ open: current, scroll: panelBody.scrollTop });
       if (stack.length > 20) stack.shift(); // keep only the last 20 views
       current = open;
     }
-    void open();
+    return open();
   }
   async function back(): Promise<void> {
     const prev = stack.pop();
@@ -691,14 +691,14 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
         card("entry", "ticket", "Tiket saya", "Lihat status laporan kamu", () => go(() => ticketsView())),
       );
       const home = make("div", "home");
-      home.append(hi, sub, form(async () => go(() => helpView(q.value.trim())), searchBox(q)), report, entries,
+      home.append(hi, sub, form(async () => { await go(() => helpView(q.value.trim())); }, searchBox(q)), report, entries,
         who);
       return show(heading("Bantuan"), home);
     }
     const list = quietButton("Tiket saya");
-    list.addEventListener("click", () => ticketsView());
+    list.addEventListener("click", () => go(() => ticketsView()));
     const help = quietButton("Bantuan");
-    help.addEventListener("click", () => helpView());
+    help.addEventListener("click", () => go(() => helpView()));
     const out = quietButton("Keluar");
     out.addEventListener("click", () => logout());
     const name = store.getItem(EMAIL_KEY);
@@ -767,7 +767,7 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     if (ux) {
       chrome = { back: true, center: true };
       const inner = make("div", "form-center-inner");
-      inner.append(form(send, ...fields), linkTo("Lihat tiket saya", () => void ticketsView()));
+      inner.append(form(send, ...fields), linkTo("Lihat tiket saya", () => go(() => ticketsView())));
       return show(heading("Lapor masalah"), inner);
     }
     show(heading("Lapor masalah"), form(send, ...fields), backToHome());
@@ -778,14 +778,14 @@ export function createTicketWidget(opts: EmbedOptions): { destroy(): void; logou
     if (nav) { stack.length = 0; current = null; } // Back from "Laporan terkirim" goes home
     chrome = { back: true };
     const again = button("Lapor masalah lain");
-    again.addEventListener("click", () => reportView());
+    again.addEventListener("click", () => go(reportView));
     show(
       heading("Laporan terkirim"),
       make("p", "muted", "Laporan diterima."),
       make("p", "big", id ? `#${id.slice(0, 8)}` : ""),
       make("p", "muted", "Tim akan membalas lewat email yang kamu berikan. Simpan nomor ini."),
       again,
-      linkTo("Lihat tiket saya", () => void ticketsView()),
+      linkTo("Lihat tiket saya", () => go(() => ticketsView())),
     );
   }
 
